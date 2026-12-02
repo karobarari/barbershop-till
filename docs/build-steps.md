@@ -10,8 +10,8 @@ For every step:
 
 1. Start from the `bookings` branch, never `main`: `git checkout bookings && git pull`, then `git checkout -b step-NN-short-name`.
 2. Paste the prompt in plan mode (Shift+Tab) first. Read the plan, correct anything wrong, then let it build.
-3. Run `npm test` and click through the change locally (`npm run dev`).
-4. Review the diff line by line, then open a pull request **into `bookings`** and merge it. Render deploys `bookings` to the staging site only; check the change there.
+3. Claude Code runs `npm test` and checks the change locally (`npm run dev`).
+4. Claude Code opens a pull request **into `bookings`** (so GitHub runs the tests), reviews its own changes, fixes what the review finds, and merges it once the tests pass. You don't review the diff. Render deploys `bookings` to the staging site only; check the change there.
 5. Tick the step off and note anything left over at the bottom of the step.
 
 `main` is the live till and stays untouched until the go-live merge. If the till needs a fix before then, fix it on `main` as usual, then run `git checkout bookings && git merge main` so the booking work has it too.
