@@ -77,3 +77,15 @@ The database layout lives in numbered SQL files in `migrations/` (`001_till.sql`
 `shops`, `barbers` (home shop and commission rate), `services` (prices for each shop), `settings` (wax price), `schema_migrations` (which migrations have run), and `till_entries` (shop, barber, service, price, tip, wax, payment method, commission rate, voided).
 
 Each entry stores the shop it was logged at, so barbers covering at the other shop are counted correctly. This is the base for weekly wages and bookings later.
+
+Bookings (from `migrations/002_bookings.sql`):
+
+- `services` also has `duration_mins`, `buffer_mins` (clean-up gap after) and `bookable_online` (Hair Wax isn't).
+- `barber_shops`: which shops each barber works at. `working_hours`: weekly hours per barber per shop (weekday 0 = Sunday, minutes from midnight, UK time). `time_off`: holidays and blocks.
+- `clients`: name, mobile (`+44...`, unique), email, notes, marketing opt-in, no-show count.
+- `bookings`: shop, barber, client, service, who it's for, start and end, price, status (booked, arrived, completed, cancelled, no-show), channel (online, phone, walk-in), a secret `manage_token` for the client's link, and `checkout_id` grouping bookings made together. **The database itself refuses two overlapping bookings for one barber** unless one is cancelled or a no-show.
+- `holds`: basket items held for 10 minutes during online booking.
+- `booking_events`: every change to a booking, who made it and when. `notifications`: texts and emails to send.
+- `till_entries.booking_id`: the booking a till entry came from (empty for walk-ins).
+
+All booking changes go through `lib/bookings.js` (`createBooking`, `moveBooking`, `setStatus`), which checks the time is free under a per-barber lock and writes a `booking_events` row in the same transaction.
