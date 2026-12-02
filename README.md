@@ -100,3 +100,17 @@ Free times come from `lib/availability.js`: `freeStarts` for online booking, `de
 The front desk has neither limit, but can't book in the past.
 
 In `/admin`, **Rota & time off** sets which shops each barber works at, their weekly hours at each shop, and holidays or blocks, and has a "Check free times" box showing what clients online and the front desk would be offered. Saving new hours applies from today; the old hours are kept with an end date (`working_hours.valid_to`). Removing time off marks it cancelled (`time_off.cancelled_at`, migration 003) rather than deleting it. **Services & prices** sets each service's length, clean-up time and whether it can be booked online. **Shops & settings** has the online booking settings above and `reminder_hours` (default 24) for reminder texts.
+
+### Public booking API (`/api/public`, no login)
+
+Used by the booking pages (`lib/public-api.js`, rules in `lib/public-booking.js`):
+
+| Route | What it does |
+| --- | --- |
+| `GET shops`, `GET barbers?shop=`, `GET services?shop=` | What can be booked online (services with "Book online" ticked) |
+| `GET availability?shop&barber=<id or any>&service&from&days` | Free start times per day (up to 14 days) |
+| `POST holds` / `DELETE holds/:id?basket=` | Hold a time for 10 minutes in a basket (up to 5 items), or take one out |
+| `POST checkout` | Book every item in the basket, or none: if a time has gone, says which items so the client can choose again |
+| `GET manage/:token`, `POST manage/:token` | The client's link: see the bookings, cancel one, or move one to another free time |
+
+Each IP address can make 120 reads and 20 changes a minute. The checkout form has a hidden `website` field that people never see; if it's filled in, the request is refused.

@@ -4,6 +4,7 @@ const path = require('path');
 const db = require('./db');
 const { loadEnv, envScript, productionConfigProblems, DEV_DEFAULTS } = require('./lib/env');
 const rota = require('./lib/rota');
+const { publicRouter } = require('./lib/public-api');
 const { freeStarts, deskStarts, SETTING_DEFAULTS } = require('./lib/availability');
 
 let ENV;
@@ -33,7 +34,10 @@ if (!process.env.ADMIN_PASSWORD || !process.env.TILL_PASSWORD) {
 }
 
 const app = express();
-app.use(express.json());
+// Render sits in front of the app; trust its X-Forwarded-For so req.ip is the
+// client's address (used by the public rate limits).
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '20kb' }));
 // Staging banner (empty on the live till). Loaded by every page.
 app.get('/env.js', (req, res) => {
   res.type('application/javascript').set('Cache-Control', 'no-store').send(envScript(ENV));
@@ -153,6 +157,9 @@ app.get('/api/health', async (req, res) => {
     clearTimeout(timer);
   }
 });
+
+// ---------- public booking (no login) ----------
+app.use('/api/public', publicRouter());
 
 // ---------- shared ----------
 app.get('/api/shops', auth('till', 'admin'), wrap(async (req, res) => {
