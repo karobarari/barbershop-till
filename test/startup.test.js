@@ -64,8 +64,7 @@ test('the app exits in production with no passwords set', () => {
 
 test('the app starts locally with PGlite and no settings, and /api/health is ok', async () => {
   const dir = tempDir();
-  const port = 39000 + Math.floor(Math.random() * 1000);
-  const child = spawn(process.execPath, [SERVER], { env: cleanEnv({ PORT: String(port), PGLITE_DIR: path.join(dir, 'db') }) });
+  const child = spawn(process.execPath, [SERVER], { env: cleanEnv({ PORT: '0', PGLITE_DIR: path.join(dir, 'db') }) });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
@@ -76,6 +75,7 @@ test('the app starts locally with PGlite and no settings, and /api/health is ok'
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.match(out, /Applied migrations: 001_till\.sql/);
+    const port = /localhost:(\d+)/.exec(out)[1]; // PORT=0: the system picks a free port
     assert.match(out, /local PGlite, APP_ENV=production\)/); // APP_ENV defaults to production
     const res = await fetch(`http://localhost:${port}/api/health`);
     assert.equal(res.status, 200);

@@ -38,6 +38,21 @@ test('/api/health is 200 once the database answers', async () => {
   assert.deepEqual(await res.json(), { ok: true });
 });
 
+test('/api/health is 503 after 3 seconds when the database hangs', async () => {
+  const realPing = db.ping;
+  db.ping = () => new Promise(() => {}); // never answers
+  try {
+    const started = Date.now();
+    const res = await fetch(`${base}/api/health`);
+    const took = Date.now() - started;
+    assert.equal(res.status, 503);
+    assert.ok(took >= 2900 && took < 6000, `took ${took}ms`);
+  } finally {
+    db.ping = realPing;
+  }
+  assert.equal((await fetch(`${base}/api/health`)).status, 200);
+});
+
 test('the seeded till data is there after migrations', async () => {
   const shops = await db.query('SELECT name FROM shops ORDER BY sort');
   assert.deepEqual(shops.map((s) => s.name), ['Shop 1', 'Shop 2']);

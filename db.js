@@ -14,7 +14,11 @@ async function init() {
     client = new Pool({
       connectionString: process.env.DATABASE_URL,
       ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
+      // Give up on getting a connection after 5s instead of queueing forever.
+      connectionTimeoutMillis: 5000,
     });
+    // A dropped idle connection (database restart) must not crash the app.
+    client.on('error', (e) => console.error('Postgres pool error:', e.message));
     await migrate(pgAdapter(client));
   } else {
     if (process.env.NODE_ENV === 'production') {
@@ -34,6 +38,14 @@ async function close() {
   const c = client;
   client = undefined;
   await (isPg ? c.end() : c.close());
+}
+
+// For the health check: SELECT 1 that gives up after timeoutMs. On Postgres the
+// query itself is cancelled client-side, so slow checks don't pile up in the pool.
+async function ping(timeoutMs) {
+  if (!client) throw new Error('Database not started');
+  if (isPg) await client.query({ text: 'SELECT 1', query_timeout: timeoutMs });
+  else await client.query('SELECT 1');
 }
 
 async function query(text, params = []) {
@@ -110,4 +122,4 @@ async function applyPriceList() {
                ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [PRICE_LIST_VERSION]);
 }
 
-module.exports = { init, query, close, get isPg() { return isPg; } };
+module.exports = { init, query, ping, close, get isPg() { return isPg; } };

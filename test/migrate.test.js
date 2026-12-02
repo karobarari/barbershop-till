@@ -110,13 +110,14 @@ test('a failing migration leaves nothing behind and stops the run', async () => 
 
 test('editing an applied migration gives a warning, and is not re-run', async () => {
   const t = await freshPglite();
-  const dir = migrationsDir({ '001_a.sql': 'CREATE TABLE a (id INT);' });
+  const dir = migrationsDir({ '001_a.sql': 'CREATE TABLE a (\n  id INT\n);\n' });
   try {
     await migrate(pgliteAdapter(t.db), { dir, log: quietLog() });
     // Only line endings differ: same checksum, no warning (Windows vs Render checkouts).
-    fs.writeFileSync(path.join(dir, '001_a.sql'), 'CREATE TABLE a (id INT);'.replace(/;/, ';\r\n'));
+    fs.writeFileSync(path.join(dir, '001_a.sql'), 'CREATE TABLE a (\r\n  id INT\r\n);\r\n');
     const crlf = quietLog();
     await migrate(pgliteAdapter(t.db), { dir, log: crlf });
+    assert.deepEqual(crlf.lines, []);
     fs.writeFileSync(path.join(dir, '001_a.sql'), 'CREATE TABLE a (id INT, extra INT);');
     const edited = quietLog();
     assert.deepEqual(await migrate(pgliteAdapter(t.db), { dir, log: edited }), []);

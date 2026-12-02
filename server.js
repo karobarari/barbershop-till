@@ -130,12 +130,14 @@ app.post('/api/admin/login', (req, res) => {
 });
 
 // Render checks this. 503 if the database doesn't answer within 3 seconds.
+// db.ping cancels its own query on Postgres; the race also covers waiting for a
+// connection (the pool gives up on that after 5s).
 const HEALTH_TIMEOUT_MS = 3000;
 app.get('/api/health', async (req, res) => {
   let timer;
   try {
     await Promise.race([
-      db.query('SELECT 1'),
+      db.ping(HEALTH_TIMEOUT_MS),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), HEALTH_TIMEOUT_MS); }),
     ]);
     res.json({ ok: true });
@@ -335,7 +337,7 @@ app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'adm
 // `node server.js` starts the app; tests require this file and get the app without starting it.
 if (require.main === module) {
   db.init().then(() => {
-    app.listen(PORT, () => console.log(`Barbershop till running on http://localhost:${PORT} (${db.isPg ? 'Postgres' : 'local PGlite'}, APP_ENV=${ENV.appEnv})`));
+    const server = app.listen(PORT, () => console.log(`Barbershop till running on http://localhost:${server.address().port} (${db.isPg ? 'Postgres' : 'local PGlite'}, APP_ENV=${ENV.appEnv})`));
   }).catch((e) => { console.error('Failed to start:', e.message); process.exit(1); });
 }
 
