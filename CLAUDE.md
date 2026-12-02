@@ -20,3 +20,11 @@ Till, owner admin and (from Jan 2027) online bookings for FadeMasters Bramhall (
 - Keep dependencies minimal; ask before adding one.
 - Small commits on a feature branch. Never push to main.
 - Plain English in the UI and README. UK spelling.
+
+## Branches and staging (until go-live)
+- main is the live till. It stays untouched until the go-live merge, apart from urgent till fixes.
+- All booking work goes into the `bookings` branch, which deploys to the staging site. Every feature branch starts from `bookings` and every pull request targets `bookings`, never main. Never create or push `bookings` or main yourself.
+- Never connect to or run scripts against the live database. Use staging or local PGlite.
+- Migrations only add: new tables, new nullable or defaulted columns, and indexes. No DROP, RENAME, TRUNCATE, DELETE, UPDATE, ALTER COLUMN ... TYPE or SET NOT NULL on existing tables, unless the line ends with "-- allowed: <reason>" and the step asks for it. scripts/check-migrations.js enforces this in npm test.
+- APP_ENV is production (default) or staging. Staging holds a copy of live data with real client numbers: any code that sends a text or email must check canSendTo() from lib/env.js first and log the message instead when it returns false.
+- Staging and process: docs/STAGING.md
