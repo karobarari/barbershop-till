@@ -62,6 +62,7 @@ All booking work is built and tested on a separate staging site with its own cop
 
 **Do it yourself in Render first:**
 
+- [ ] Upgrade the live web service and live database (`barbershop-db`) to paid plans now, by hand in Render. Free databases have no point-in-time recovery and expire after 30 days, and doing it now means the paid plans in `render.yaml` (Step 12) change nothing on go-live night.
 - [ ] Make a staging database from a copy of live: open barbershop-db → Recovery → Point-in-Time Recovery → restore to now, named `barbershop-db-staging`, region Frankfurt. This creates a new database and leaves live as it is.
 - [ ] Note its internal connection string. You will need it when you create the staging service after the Claude Code step.
 
@@ -74,7 +75,7 @@ Read CLAUDE.md. We are setting up a safe way to build the booking system without
 2. Add an APP_ENV environment variable (production or staging). When APP_ENV=staging:
    - every page (till, admin, booking, desk) shows a fixed orange banner "STAGING: test copy, not the live system";
    - lib/notify.js (or, until it exists, a guard at the top of any code that sends messages) never sends real SMS or email. Messages are logged instead, unless the recipient is in STAGING_ALLOWED_RECIPIENTS (comma-separated, for testing on your own phone). The staging database is a copy of live, so it holds real client numbers.
-3. Add scripts/check-migrations.js and run it as part of npm test. It fails if any migration file contains DROP, RENAME, TRUNCATE, ALTER COLUMN ... TYPE, DELETE or UPDATE on existing tables, unless the line ends with a comment "-- allowed: <reason>". Migrations for bookings must only add new tables, new nullable or defaulted columns, and indexes, so the live till keeps working whether the booking code is deployed or not.
+3. Add scripts/check-migrations.js and run it as part of npm test. It fails if any migration file contains DROP, RENAME, TRUNCATE, ALTER COLUMN ... TYPE, DELETE or UPDATE on existing tables, unless the line ends with a comment "-- allowed: <reason>". It must ignore SQL comments and the ON DELETE / ON UPDATE clauses of foreign keys, so ordinary references don't trip it; test both. Migrations for bookings must only add new tables, new nullable or defaulted columns, and indexes, so the live till keeps working whether the booking code is deployed or not.
 4. Add a GitHub Action that runs npm test on every pull request to main or bookings.
 5. Add to CLAUDE.md: the branch rules from point 1, the additive-only migration rule from point 3, and "never connect to or run scripts against the live database; use staging or local PGlite".
 6. Add docs/STAGING.md explaining in plain English: what staging is, how to refresh its data from live (Render point-in-time recovery into a new database, then swap DATABASE_URL), how to bring till fixes from main into bookings (git merge main), and the go-live merge steps.
@@ -107,7 +108,7 @@ By the end of the week the database holds everything bookings need, can't double
 Read CLAUDE.md and docs/booking-plan.md first.
 
 1. Add a test setup using node:test (npm test). Tests run against a fresh PGlite database in a temp folder, so they never touch real data.
-2. Replace the single SCHEMA string in db.js with numbered SQL migrations in migrations/ (001_till.sql holding today's schema exactly). Track applied files in a schema_migrations table and run any new ones on start, inside a transaction. Existing production data must be untouched.
+2. Replace the single SCHEMA string in db.js with numbered SQL migrations in migrations/ (001_till.sql holding today's schema exactly; its existing `ALTER TABLE till_entries DROP CONSTRAINT IF EXISTS ...` line gets "-- allowed: unchanged from the original db.js schema" so scripts/check-migrations.js passes). Track applied files in a schema_migrations table and run any new ones on start, inside a transaction. Existing production data must be untouched.
 3. In production (NODE_ENV=production) the app must refuse to start if DATABASE_URL is missing, instead of falling back to PGlite. Same for ADMIN_PASSWORD, TILL_PASSWORD and SESSION_SECRET: no default passwords in production.
 4. /api/health should also check the database answers (SELECT 1) and return 503 if not.
 5. Set NODE_ENV=production in render.yaml.
@@ -122,6 +123,7 @@ Write tests for the migration runner and the startup checks. Update the README.
 Add migration 002_bookings.sql for the booking system in docs/booking-plan.md:
 - Rename shops 1 and 2 to Bramhall and Hale (only if they still have the default names).
 - services: add duration_mins (default 30), buffer_mins (default 0), bookable_online (default true). Hair Wax is not bookable.
+- The shop rename and the Hair Wax UPDATE are the only changes to existing rows: end each of those lines with "-- allowed: <reason>" for scripts/check-migrations.js. Everything else in this migration only adds.
 - barber_shops (barber_id, shop_id) so a barber can work at either shop; fill it from barbers.shop_id.
 - working_hours (barber_id, shop_id, weekday 0-6, start_min, end_min, valid_from, valid_to).
 - time_off (barber_id, starts_at, ends_at, reason).
@@ -195,7 +197,9 @@ Add lib/notify.js with one function per message (confirmation, reminder, moved, 
 Queue messages in the notifications table when bookings change. Add scripts/send-notifications.js that sends anything due and retries failures up to 3 times, and a Render cron job in render.yaml running it every 5 minutes. Reminders go 24 hours before (skip if booked less than 24 hours ahead). One confirmation per checkout listing every booking. Every message includes the manage link. No marketing messages. Tests with a fake provider.
 ```
 
-**Done when:** a booking made on your phone sends you a real text and email, and a reminder arrives the day before. Needs the SMS and email accounts set up in the business's name first.
+**Do it yourself in Render:** the cron job in `render.yaml` only reaches Render at the go-live merge, so add one to staging by hand: New → Cron Job, branch `bookings`, command `node scripts/send-notifications.js`, every 5 minutes, with the staging service's `DATABASE_URL`, `APP_ENV=staging`, the SMS and email keys, and `STAGING_ALLOWED_RECIPIENTS` set to your own mobile and email only.
+
+**Done when:** a booking made on your phone on staging sends you a real text and email, and a reminder arrives the day before. Needs the SMS and email accounts set up in the business's name first.
 
 ## Week 3 (15–21 Dec): the shop runs on it
 
@@ -250,13 +254,15 @@ By 28 December the system is tested end to end, watched, backed up and documente
 ### Step 12: running costs, backups and alerts
 
 ```text
-Update render.yaml for production: paid plans for the web service and database (Frankfurt), NODE_ENV=production, autoDeploy from main only, the notifications cron job from Step 7.
-Add scripts/backup.js and a weekly Render cron job: pg_dump the database, gzip it and upload it to storage owned by the business (S3-compatible bucket, keys from env vars), keeping the last 12 weeks. Check pg_dump is available in the cron environment and its version matches the database; if not, use a Docker-based cron job.
+Update render.yaml for production: paid plans for the web service and database (Frankfurt), matching the plans already set by hand in Render in Step 0b so nothing changes at the go-live merge, NODE_ENV=production, autoDeploy from main only, the notifications cron job from Step 7.
+Add scripts/backup.js and a weekly Render cron job: pg_dump the database, gzip it and upload it to storage owned by the business (S3-compatible bucket, keys and a folder prefix such as live/ or staging/ from env vars), keeping the last 12 weeks per prefix. Check pg_dump is available in the cron environment and its version matches the database; if not, use a Docker-based cron job.
 Add error alerts: if the notification job fails 3 runs in a row, or the app logs an unhandled error, email the owners and Karo (reuse lib/notify.js, max one alert per hour).
 Document every environment variable in the README.
 ```
 
-**Done when:** a backup file appears in the business's bucket, you restore it into a scratch database and the data is all there, and a forced error sends one alert email. Also set up a free uptime monitor on `/api/health` that emails the owners.
+**Do it yourself in Render:** as in Step 7, add the backup job to staging by hand (New → Cron Job, branch `bookings`, staging's `DATABASE_URL`, the bucket keys, prefix `staging/`), and point the staging service's alert emails at yourself only.
+
+**Done when:** a staging backup file appears in the business's bucket, you restore it into a scratch database and the data is all there, and a forced error sends one alert email. Also set up a free uptime monitor on `/api/health` that emails the owners.
 
 ### Step 13: end-to-end tests
 
@@ -299,11 +305,12 @@ No new code after the freeze; this part is running the scripts and switching ove
 - [ ] Run Step 10's import with `--dry-run` on staging; fix every reported problem.
 - [ ] Run it for real on staging and check 10 random clients and 10 random bookings against Fresha.
 
-**31 Dec, evening**
+**31 Dec, evening, after both shops have closed** (the till must not be in use while this runs)
 
 - [ ] Make a manual backup of the live database and note the time (for point-in-time recovery).
 - [ ] Open a pull request from `bookings` into `main`, check it's the version tested on staging, and merge it. Render deploys it to live and the new tables are added.
 - [ ] Check `/api/health`, log a test cut in the live till and void it, and check End of day still matches. If anything is wrong: redeploy the previous version in Render and, only if data was damaged, restore the database to the time noted above.
+- [ ] Check the cron jobs from `render.yaml` (notifications every 5 minutes, weekly backup) now exist in Render for live, with live's environment variables, backup prefix `live/` and the owners' alert emails. If the blueprint didn't create them, add them by hand. Run the backup job once by hand and check a `live/` file appears in the bucket.
 - [ ] Turn off online booking in Fresha.
 - [ ] Take a fresh export and run the import on the live database (dry run first).
 - [ ] Check tomorrow's diary for both shops against Fresha, booking by booking.
