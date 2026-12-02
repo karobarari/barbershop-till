@@ -89,3 +89,12 @@ Bookings (from `migrations/002_bookings.sql`):
 - `till_entries.booking_id`: the booking a till entry came from (empty for walk-ins).
 
 All booking changes go through `lib/bookings.js` (`createBooking`, `moveBooking`, `setStatus`), which checks the time is free under a per-barber lock and writes a `booking_events` row in the same transaction.
+
+Free times come from `lib/availability.js`: `freeStarts` for online booking, `deskStarts` for the front desk, and `anyBarber` for "anyone". Start times are every 15 minutes inside the barber's working hours (UK time, correct across the clock changes), and leave out time off, bookings, other clients' basket holds and each service's clean-up gap. Online booking also needs a minimum notice and stays within a booking window, both in the `settings` table:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `min_notice_mins` | 30 | How soon a client can book online, in minutes from now |
+| `booking_window_days` | 28 | How many days ahead a client can book online |
+
+The front desk has neither limit, but can't book in the past.
