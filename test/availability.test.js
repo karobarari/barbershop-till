@@ -287,3 +287,40 @@ test('anyBarber picks the free barber with the fewest bookings that day', async 
   assert.equal(await pick('11:00'), null); // nobody free
   assert.equal(await pick('12:07'), null); // not a start time
 });
+
+test('a moved booking keeps its own length after the service\'s length changes', async () => {
+  await clear();
+  const b = await book(joe, '10:00'); // 30 minutes
+  await book(joe, '11:00');
+  await db.query('UPDATE services SET duration_mins = 60 WHERE id = $1', [cut.id]);
+  try {
+    const moving = times(await online({ ignoreBookingId: b.id }));
+    assert.ok(moving.includes('10:30')); // 30 minutes still fits before 11:00
+    assert.ok(!times(await online()).includes('10:00')); // a new 60-minute cut doesn't
+  } finally {
+    await db.query('UPDATE services SET duration_mins = 30 WHERE id = $1', [cut.id]);
+  }
+});
+
+test('blank or non-number settings fall back to the defaults', async () => {
+  await clear();
+  await db.query(`INSERT INTO settings (key, value) VALUES ('booking_window_days', ''), ('min_notice_mins', 'abc')`);
+  assert.ok((await online({ date: addDays(tue, 28) })).length > 0);
+  assert.equal((await online({ now: at('09:50') }))[0].time, '10:30');
+});
+
+test('anyBarber doesn\'t count the booking being moved', async () => {
+  await clear();
+  const mine = await book(joe, '09:00');
+  await book(ali, '09:00');
+  // Without ignoring it, it's a tie (1 each) and Joe wins on order anyway; give Ali the edge in order to test.
+  await db.query('UPDATE barbers SET sort = 0 WHERE id = $1', [ali]);
+  try {
+    const pick = (over) => anyBarber({ shopId: 1, date: tue, serviceId: cut.id, start: at('12:00'), now: NOW, ...over });
+    assert.equal(await pick({}), ali);
+    assert.equal(await pick({ ignoreBookingId: mine.id }), joe);
+  } finally {
+    await db.query('UPDATE barbers SET sort = 1 WHERE id = $1', [joe]);
+    await db.query('UPDATE barbers SET sort = 2 WHERE id = $1', [ali]);
+  }
+});
