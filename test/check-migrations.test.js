@@ -157,7 +157,11 @@ test('a NOT NULL column with no DEFAULT fails on an existing table', () => {
   assert.deepEqual(rules('ALTER TABLE services ADD COLUMN duration_mins INT NOT NULL;'), ['ADD COLUMN ... NOT NULL without DEFAULT']);
   assert.deepEqual(rules('ALTER TABLE services ADD duration_mins INT NOT NULL, ADD buffer_mins INT;'), ['ADD COLUMN ... NOT NULL without DEFAULT']);
   assert.deepEqual(rules('ALTER TABLE services ADD COLUMN IF NOT EXISTS duration_mins INT NOT NULL DEFAULT 30, ADD COLUMN note TEXT;'), []);
-  assert.deepEqual(rules('ALTER TABLE services ADD COLUMN price_range INT CHECK (price_range IN (1, 2));'), []);
+  assert.deepEqual(rules('ALTER TABLE services ADD COLUMN price_range INT CHECK (price_range IN (1, 2));'), ['ADD COLUMN with its own constraint']);
+  assert.deepEqual(rules('ALTER TABLE till_entries ADD COLUMN booking_id INT REFERENCES bookings(id);'), ['ADD COLUMN with its own constraint']);
+  assert.deepEqual(rules('ALTER TABLE clients ADD COLUMN code TEXT UNIQUE, ADD COLUMN x INT CHECK (x > 0);'), ['ADD COLUMN with its own constraint']);
+  assert.deepEqual(rules('ALTER TABLE till_entries ADD COLUMN booking_id INT REFERENCES bookings(id); -- allowed: empty until linked'), []);
+  assert.deepEqual(rules('CREATE TABLE fresh (id INT);\nALTER TABLE fresh ADD COLUMN y INT CHECK (y > 0);'), []);
   assert.deepEqual(rules('CREATE TABLE holds (id INT);\nALTER TABLE holds ADD COLUMN basket_id TEXT NOT NULL;'), []);
 });
 

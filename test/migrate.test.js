@@ -8,15 +8,18 @@ const { freshPglite, migrationsDir, removeDir, quietLog } = require('./helpers')
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 const tables = async (db) => (await rows(db, `SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY 1`)).map((r) => r.table_name);
 
-test('a fresh database gets the till schema from 001_till.sql', async () => {
+const ALL_MIGRATIONS = ['001_till.sql', '002_bookings.sql'];
+const TILL_TABLES = ['barbers', 'services', 'settings', 'shops', 'till_entries'];
+const BOOKING_TABLES = ['barber_shops', 'booking_events', 'bookings', 'clients', 'holds', 'notifications', 'time_off', 'working_hours'];
+
+test('a fresh database gets the till and booking tables', async () => {
   const t = await freshPglite();
   try {
-    const log = quietLog();
-    assert.deepEqual(await migrate(pgliteAdapter(t.db), { log }), ['001_till.sql']);
-    assert.deepEqual(await tables(t.db), ['barbers', 'schema_migrations', 'services', 'settings', 'shops', 'till_entries']);
-    const [m] = await rows(t.db, 'SELECT name, checksum FROM schema_migrations');
-    assert.equal(m.name, '001_till.sql');
-    assert.equal(m.checksum, checksum(fs.readFileSync(path.join(MIGRATIONS_DIR, '001_till.sql'), 'utf8')));
+    assert.deepEqual(await migrate(pgliteAdapter(t.db), { log: quietLog() }), ALL_MIGRATIONS);
+    assert.deepEqual(await tables(t.db), [...TILL_TABLES, ...BOOKING_TABLES, 'schema_migrations'].sort());
+    const applied = await rows(t.db, 'SELECT name, checksum FROM schema_migrations ORDER BY name');
+    assert.deepEqual(applied.map((m) => m.name), ALL_MIGRATIONS);
+    assert.equal(applied[0].checksum, checksum(fs.readFileSync(path.join(MIGRATIONS_DIR, '001_till.sql'), 'utf8')));
     // The payment-method rule is in place.
     await rows(t.db, `INSERT INTO shops (name) VALUES ('Shop 1')`);
     await rows(t.db, `INSERT INTO barbers (name, shop_id) VALUES ('Joe', 1)`);
@@ -31,39 +34,102 @@ test('running again applies nothing', async () => {
   try {
     await migrate(pgliteAdapter(t.db), { log: quietLog() });
     assert.deepEqual(await migrate(pgliteAdapter(t.db), { log: quietLog() }), []);
-    assert.equal((await rows(t.db, 'SELECT * FROM schema_migrations')).length, 1);
+    assert.equal((await rows(t.db, 'SELECT * FROM schema_migrations')).length, ALL_MIGRATIONS.length);
   } finally {
     await t.close();
   }
 });
 
-test('the live database (tables already there, no schema_migrations) keeps all its data', async () => {
+// The live till today: the schema applied directly (no schema_migrations), real rows.
+async function liveStyleDatabase(t, { shop2Name = 'Shop 2' } = {}) {
+  await t.db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, '001_till.sql'), 'utf8'));
+  await t.db.query(`INSERT INTO shops (name, sort) VALUES ('Shop 1', 1), ($1, 2)`, [shop2Name]);
+  await t.db.exec(`
+    INSERT INTO barbers (name, shop_id, commission_rate) VALUES ('Joe', 1, 0.5), ('Ali', 2, 0.4), ('Old', 1, 0.5);
+    UPDATE barbers SET active = false WHERE name = 'Old';
+    INSERT INTO services (shop_id, name, price_pence, sort) VALUES (1, 'Haircut', 2300, 0), (2, 'Fade', 2600, 0), (1, 'Hair Wax', 1200, 1), (2, 'Hair Wax', 1200, 1);
+    INSERT INTO settings (key, value) VALUES ('wax_price_pence', '1200'), ('cash_float_pence', '2000');
+    INSERT INTO till_entries (shop_id, barber_id, service_id, service_name, price_pence, tip_pence, payment_method, voided, created_at)
+      VALUES (1, 1, 1, 'Haircut', 2300, 200, 'card', false, '2026-12-01 10:00Z'),
+             (2, 2, 2, 'Fade', 2600, 0, 'fresha', true, '2026-12-01 11:00Z');
+  `);
+}
+
+// The till's original columns only, so new booking columns don't count as a change.
+const tillSnapshot = async (db) => ({
+  shops: await rows(db, 'SELECT id, sort, created_at FROM shops ORDER BY id'),
+  barbers: await rows(db, 'SELECT id, name, shop_id, commission_rate, active, sort, created_at FROM barbers ORDER BY id'),
+  services: await rows(db, 'SELECT id, shop_id, name, price_pence, active, sort FROM services ORDER BY id'),
+  settings: await rows(db, 'SELECT * FROM settings ORDER BY key'),
+  entries: await rows(db, `SELECT id, shop_id, barber_id, service_id, service_name, price_pence, tip_pence, wax_qty, wax_pence,
+                           payment_method, commission_rate, voided, voided_at, created_at FROM till_entries ORDER BY id`),
+});
+
+test('the live database keeps all its till data through both migrations', async () => {
   const t = await freshPglite();
   try {
-    // Set it up the way the live till is today: schema applied directly, with real rows.
-    await t.db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, '001_till.sql'), 'utf8'));
-    await t.db.exec(`
-      INSERT INTO shops (name, sort) VALUES ('Shop 1', 1), ('Shop 2', 2);
-      INSERT INTO barbers (name, shop_id, commission_rate) VALUES ('Joe', 1, 0.5), ('Ali', 2, 0.4);
-      INSERT INTO services (shop_id, name, price_pence) VALUES (1, 'Haircut', 2300), (2, 'Fade', 2600);
-      INSERT INTO settings (key, value) VALUES ('wax_price_pence', '1200'), ('cash_float_pence', '2000');
-      INSERT INTO till_entries (shop_id, barber_id, service_id, service_name, price_pence, tip_pence, payment_method, voided, created_at)
-        VALUES (1, 1, 1, 'Haircut', 2300, 200, 'card', false, '2026-12-01 10:00Z'),
-               (2, 2, 2, 'Fade', 2600, 0, 'fresha', true, '2026-12-01 11:00Z');
-    `);
-    const snapshot = async () => ({
-      shops: await rows(t.db, 'SELECT * FROM shops ORDER BY id'),
-      barbers: await rows(t.db, 'SELECT * FROM barbers ORDER BY id'),
-      services: await rows(t.db, 'SELECT * FROM services ORDER BY id'),
-      settings: await rows(t.db, 'SELECT * FROM settings ORDER BY key'),
-      entries: await rows(t.db, 'SELECT * FROM till_entries ORDER BY id'),
-    });
-    const before = await snapshot();
-    assert.deepEqual(await migrate(pgliteAdapter(t.db), { log: quietLog() }), ['001_till.sql']);
-    assert.deepEqual(await snapshot(), before);
-    // New entries still get the next id.
-    const [{ id }] = await rows(t.db, `INSERT INTO till_entries (shop_id, barber_id, service_name, price_pence, payment_method) VALUES (1, 1, 'Haircut', 2300, 'cash') RETURNING id`);
-    assert.equal(id, 3);
+    await liveStyleDatabase(t);
+    const before = await tillSnapshot(t.db);
+    assert.deepEqual(await migrate(pgliteAdapter(t.db), { log: quietLog() }), ALL_MIGRATIONS);
+    assert.deepEqual(await tillSnapshot(t.db), before);
+    // New till entries still get the next id, without a booking.
+    const [entry] = await rows(t.db, `INSERT INTO till_entries (shop_id, barber_id, service_name, price_pence, payment_method) VALUES (1, 1, 'Haircut', 2300, 'cash') RETURNING id, booking_id`);
+    assert.deepEqual(entry, { id: 3, booking_id: null });
+    assert.deepEqual((await rows(t.db, 'SELECT booking_id FROM till_entries')).map((r) => r.booking_id), [null, null, null]);
+  } finally {
+    await t.close();
+  }
+});
+
+test('002 renames the default shops, sets up services and fills barber_shops', async () => {
+  const t = await freshPglite();
+  try {
+    await liveStyleDatabase(t);
+    await migrate(pgliteAdapter(t.db), { log: quietLog() });
+    assert.deepEqual((await rows(t.db, 'SELECT name FROM shops ORDER BY id')).map((s) => s.name), ['Bramhall', 'Hale']);
+    const services = await rows(t.db, 'SELECT name, duration_mins, buffer_mins, bookable_online FROM services ORDER BY id');
+    assert.deepEqual(services, [
+      { name: 'Haircut', duration_mins: 30, buffer_mins: 0, bookable_online: true },
+      { name: 'Fade', duration_mins: 30, buffer_mins: 0, bookable_online: true },
+      { name: 'Hair Wax', duration_mins: 30, buffer_mins: 0, bookable_online: false },
+      { name: 'Hair Wax', duration_mins: 30, buffer_mins: 0, bookable_online: false },
+    ]);
+    assert.deepEqual(await rows(t.db, 'SELECT barber_id, shop_id FROM barber_shops ORDER BY barber_id'),
+      [{ barber_id: 1, shop_id: 1 }, { barber_id: 2, shop_id: 2 }, { barber_id: 3, shop_id: 1 }]);
+  } finally {
+    await t.close();
+  }
+});
+
+test('002 leaves a shop name the owners already changed', async () => {
+  const t = await freshPglite();
+  try {
+    await liveStyleDatabase(t, { shop2Name: 'Hale Village' });
+    await migrate(pgliteAdapter(t.db), { log: quietLog() });
+    assert.deepEqual((await rows(t.db, 'SELECT name FROM shops ORDER BY id')).map((s) => s.name), ['Bramhall', 'Hale Village']);
+  } finally {
+    await t.close();
+  }
+});
+
+test('the booking tables refuse bad data', async () => {
+  const t = await freshPglite();
+  try {
+    await migrate(pgliteAdapter(t.db), { log: quietLog() });
+    await t.db.exec(`INSERT INTO shops (name) VALUES ('Bramhall'); INSERT INTO barbers (name, shop_id) VALUES ('Joe', 1);`);
+    const bad = (sql) => assert.rejects(t.db.query(sql), sql);
+    await bad(`INSERT INTO clients (name, mobile) VALUES ('A', '07700900123')`); // must be +44
+    await t.db.query(`INSERT INTO clients (name, mobile) VALUES ('A', '+447700900123')`);
+    await bad(`INSERT INTO clients (name, mobile) VALUES ('B', '+447700900123')`); // unique
+    await t.db.query(`INSERT INTO clients (name) VALUES ('No phone'), ('Also no phone')`); // mobile is optional
+    await bad(`INSERT INTO working_hours (barber_id, shop_id, weekday, start_min, end_min) VALUES (1, 1, 7, 540, 1080)`);
+    await bad(`INSERT INTO working_hours (barber_id, shop_id, weekday, start_min, end_min) VALUES (1, 1, 1, 1080, 540)`);
+    await t.db.query(`INSERT INTO working_hours (barber_id, shop_id, weekday, start_min, end_min) VALUES (1, 1, 1, 540, 1080)`);
+    await bad(`INSERT INTO time_off (barber_id, starts_at, ends_at) VALUES (1, '2027-01-05 12:00Z', '2027-01-05 09:00Z')`);
+    await bad(`INSERT INTO notifications (kind, channel, send_at) VALUES ('reminder', 'pigeon', now())`);
+    await t.db.query(`INSERT INTO services (shop_id, name, price_pence) VALUES (1, 'Haircut', 2300)`);
+    await bad(`UPDATE services SET duration_mins = 0`);
+    await bad(`UPDATE services SET buffer_mins = -5`);
   } finally {
     await t.close();
   }

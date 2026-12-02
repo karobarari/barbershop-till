@@ -3,8 +3,10 @@
 // The schema lives in migrations/ (see lib/migrate.js); seed() fills in starting data.
 const path = require('path');
 const { migrate, pgAdapter, pgliteAdapter } = require('./lib/migrate');
+const { openPglite } = require('./lib/pglite');
 
 let client;
+let adapter;
 let isPg = false;
 
 async function init() {
@@ -19,17 +21,17 @@ async function init() {
     });
     // A dropped idle connection (database restart) must not crash the app.
     client.on('error', (e) => console.error('Postgres pool error:', e.message));
-    await migrate(pgAdapter(client));
+    adapter = pgAdapter(client);
   } else {
     if (process.env.NODE_ENV === 'production') {
       throw new Error('DATABASE_URL is not set. The live app must use Postgres, not the local PGlite database.');
     }
-    const { PGlite } = await import('@electric-sql/pglite');
     const dir = process.env.PGLITE_DIR || path.join(__dirname, 'data', 'pglite');
     require('fs').mkdirSync(dir, { recursive: true });
-    client = new PGlite(dir);
-    await migrate(pgliteAdapter(client));
+    client = await openPglite(dir);
+    adapter = pgliteAdapter(client);
   }
+  await migrate(adapter);
   await seed();
 }
 
@@ -37,7 +39,15 @@ async function close() {
   if (!client) return;
   const c = client;
   client = undefined;
+  adapter = undefined;
   await (isPg ? c.end() : c.close());
+}
+
+// Runs fn(tx) in one transaction: everything in it is saved together or not at
+// all. tx has query(text, params) -> rows and exec(sql).
+function transaction(fn) {
+  if (!adapter) throw new Error('Database not started');
+  return adapter.transaction(fn);
 }
 
 // For the health check: SELECT 1 that gives up after timeoutMs. On Postgres the
@@ -76,8 +86,8 @@ const PRICE_LIST_VERSION = '4';
 async function seed() {
   const shops = await query('SELECT id FROM shops');
   if (!shops.length) {
-    await query(`INSERT INTO shops (name, sort) VALUES ('Shop 1', 1) RETURNING id`);
-    await query(`INSERT INTO shops (name, sort) VALUES ('Shop 2', 2) RETURNING id`);
+    await query(`INSERT INTO shops (name, sort) VALUES ('Bramhall', 1) RETURNING id`);
+    await query(`INSERT INTO shops (name, sort) VALUES ('Hale', 2) RETURNING id`);
   }
   await applyPriceList();
   // Cash left in each till overnight, added to the End of day drawer figure.
@@ -100,7 +110,7 @@ async function applyPriceList() {
         const [have] = await query(`SELECT id FROM services WHERE shop_id=$1 AND active AND lower(name)='hair wax'`, [id]);
         if (have) continue;
         const [{ next }] = await query('SELECT COALESCE(MAX(sort), -1) + 1 AS next FROM services WHERE shop_id=$1 AND active', [id]);
-        await query('INSERT INTO services (shop_id, name, price_pence, sort) VALUES ($1,$2,$3,$4)', [id, 'Hair Wax', 1200, next]);
+        await query('INSERT INTO services (shop_id, name, price_pence, sort, bookable_online) VALUES ($1,$2,$3,$4,FALSE)', [id, 'Hair Wax', 1200, next]);
       }
     }
     if (current < 4) {
@@ -112,7 +122,8 @@ async function applyPriceList() {
     for (const { id } of shops) {
       let i = 0;
       for (const [name, price] of PRICE_LIST) {
-        await query('INSERT INTO services (shop_id, name, price_pence, sort) VALUES ($1,$2,$3,$4)', [id, name, price, i++]);
+        // Hair Wax is sold at the till, not booked.
+        await query('INSERT INTO services (shop_id, name, price_pence, sort, bookable_online) VALUES ($1,$2,$3,$4,$5)', [id, name, price, i++, name !== 'Hair Wax']);
       }
     }
     await query(`INSERT INTO settings (key, value) VALUES ('wax_price_pence', $1)
@@ -122,4 +133,4 @@ async function applyPriceList() {
                ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [PRICE_LIST_VERSION]);
 }
 
-module.exports = { init, query, ping, close, get isPg() { return isPg; } };
+module.exports = { init, query, transaction, ping, close, get isPg() { return isPg; } };

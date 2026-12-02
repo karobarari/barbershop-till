@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { openPglite } = require('../lib/pglite');
 
 function tempDir(prefix = 'till-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -13,9 +14,7 @@ function removeDir(dir) {
 }
 
 async function freshPglite(dir = tempDir()) {
-  const { PGlite } = await import('@electric-sql/pglite');
-  const db = new PGlite(path.join(dir, 'db'));
-  await db.waitReady;
+  const db = await openPglite(path.join(dir, 'db'));
   return { db, dir, close: async () => { await db.close(); removeDir(dir); } };
 }
 

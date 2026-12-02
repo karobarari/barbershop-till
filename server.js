@@ -269,17 +269,30 @@ function barberBody(body) {
   return { name, shop_id: toInt(body.shop_id), active: body.active !== false, rate };
 }
 
+// A barber can always be booked at their home shop (barber_shops); Step 4 adds
+// managing the other shops they work at.
+const addHomeShop = (tx, barberId, shopId) =>
+  tx.query('INSERT INTO barber_shops (barber_id, shop_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [barberId, shopId]);
+
 app.post('/api/admin/barbers', auth('admin'), wrap(async (req, res) => {
   const b = barberBody(req.body);
-  const [row] = await db.query('INSERT INTO barbers (name, shop_id, commission_rate, active) VALUES ($1,$2,$3,$4) RETURNING id',
-    [b.name, b.shop_id, b.rate, b.active]);
+  const row = await db.transaction(async (tx) => {
+    const [r] = await tx.query('INSERT INTO barbers (name, shop_id, commission_rate, active) VALUES ($1,$2,$3,$4) RETURNING id',
+      [b.name, b.shop_id, b.rate, b.active]);
+    await addHomeShop(tx, r.id, b.shop_id);
+    return r;
+  });
   res.json(row);
 }));
 
 app.put('/api/admin/barbers/:id', auth('admin'), wrap(async (req, res) => {
   const b = barberBody(req.body);
-  await db.query('UPDATE barbers SET name=$1, shop_id=$2, commission_rate=$3, active=$4 WHERE id=$5',
-    [b.name, b.shop_id, b.rate, b.active, toInt(req.params.id)]);
+  const id = toInt(req.params.id);
+  await db.transaction(async (tx) => {
+    const rows = await tx.query('UPDATE barbers SET name=$1, shop_id=$2, commission_rate=$3, active=$4 WHERE id=$5 RETURNING id',
+      [b.name, b.shop_id, b.rate, b.active, id]);
+    if (rows.length) await addHomeShop(tx, id, b.shop_id);
+  });
   res.json({ ok: true });
 }));
 
