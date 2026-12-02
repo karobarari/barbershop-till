@@ -34,6 +34,7 @@
     <button class="tab active" data-tab="day">Day</button>
     <button class="tab" data-tab="history">History</button>
     <button class="tab" data-tab="barbers">Barbers</button>
+    <button class="tab" data-tab="rota">Rota &amp; time off</button>
     <button class="tab" data-tab="services">Services &amp; prices</button>
     <button class="tab" data-tab="settings">Shops &amp; settings</button>
   </nav>
@@ -116,6 +117,64 @@
       </table></div>
     </section>
 
+    <!-- Rota -->
+    <section data-panel="rota" class="hidden">
+      <h2 style="margin:0 0 6px;font-size:22px">Rota &amp; time off</h2>
+      <p class="muted" style="margin:0 0 14px;font-size:14px">When each barber works. Online booking only offers these times.</p>
+      <div class="row-inline">
+        <select id="rota-barber" aria-label="Barber"></select>
+        <select id="rota-shop" aria-label="Shop"></select>
+      </div>
+
+      <div class="section-title">Works at</div>
+      <div class="panel">
+        <form class="form-row" id="works-form">
+          <span id="works-boxes" class="row-inline"></span>
+          <button class="btn primary">Save</button>
+        </form>
+        <p class="muted" style="margin:10px 0 0;font-size:13px">Their home shop (set under Barbers) is always ticked.</p>
+      </div>
+
+      <div class="section-title">Weekly hours at <span id="rota-shop-name"></span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Day</th><th>Works</th><th>Start</th><th>Finish</th></tr></thead>
+        <tbody id="rota-rows"></tbody>
+      </table></div>
+      <div class="row-inline" style="margin-top:10px">
+        <button class="btn primary" id="rota-save">Save hours</button>
+        <span class="muted" style="font-size:13px">Changes apply from today. Bookings already made stay as they are.</span>
+      </div>
+
+      <div class="section-title">Time off</div>
+      <div class="panel">
+        <form class="form-row" id="off-form">
+          <span class="muted">From</span>
+          <input type="date" id="off-from-date" required aria-label="From date">
+          <input type="time" id="off-from-time" step="900" aria-label="From time">
+          <span class="muted">to</span>
+          <input type="date" id="off-to-date" aria-label="To date">
+          <input type="time" id="off-to-time" step="900" aria-label="To time">
+          <input type="text" id="off-reason" placeholder="Reason (optional)" maxlength="200">
+          <button class="btn primary">Add time off</button>
+        </form>
+        <p class="muted" style="margin:10px 0 0;font-size:13px">Leave the times empty for whole days. Leave the second date empty for one day.</p>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>From</th><th>To</th><th>Reason</th><th></th></tr></thead>
+        <tbody id="off-rows"></tbody>
+      </table></div>
+
+      <div class="section-title">Check free times</div>
+      <div class="panel">
+        <form class="form-row" id="free-form">
+          <input type="date" id="free-date" required aria-label="Day">
+          <select id="free-service" aria-label="Service"></select>
+          <button class="btn">Show</button>
+        </form>
+        <div id="free-out" style="margin-top:10px"></div>
+      </div>
+    </section>
+
     <!-- Services -->
     <section data-panel="services" class="hidden">
       <div class="row-inline" style="justify-content:space-between;margin-bottom:14px">
@@ -126,13 +185,15 @@
         <form class="form-row" id="svc-add">
           <input type="text" id="ns-name" placeholder="Service name" required>
           <span class="muted">£</span><input class="money num" id="ns-price" placeholder="0.00" inputmode="decimal" required>
+          <input class="money num" id="ns-mins" value="30" inputmode="numeric" title="Length in minutes"> <span class="muted">minutes</span>
           <button class="btn primary">Add service</button>
         </form>
       </div>
       <div class="table-wrap"><table>
-        <thead><tr><th>Order</th><th>Service</th><th>Price £</th><th>On till</th><th></th></tr></thead>
+        <thead><tr><th>Order</th><th>Service</th><th>Price £</th><th>Minutes</th><th>Clean-up mins</th><th>Book online</th><th>On till</th><th></th></tr></thead>
         <tbody id="svc-rows"></tbody>
       </table></div>
+      <p class="muted" style="font-size:13px">Minutes is how long the appointment takes. Clean-up is extra time kept free after it. Untick "Book online" for things clients can't book themselves (like Hair Wax).</p>
     </section>
 
     <!-- Settings -->
@@ -147,6 +208,19 @@
           <input class="money num" id="wax-price" inputmode="decimal" required>
           <button class="btn primary">Save</button>
         </form>
+      </div>
+      <div class="section-title">Online booking</div>
+      <div class="panel">
+        <form class="form-row" id="booking-form">
+          <span class="muted">Minimum notice</span>
+          <input class="money num" id="set-notice" inputmode="numeric" required> <span class="muted">minutes</span>
+          <span class="muted">Book up to</span>
+          <input class="money num" id="set-window" inputmode="numeric" required> <span class="muted">days ahead</span>
+          <span class="muted">Reminder</span>
+          <input class="money num" id="set-reminder" inputmode="numeric" required> <span class="muted">hours before</span>
+          <button class="btn primary">Save</button>
+        </form>
+        <p class="muted" style="margin:10px 0 0;font-size:13px">Minimum notice and days ahead only limit clients booking online; the front desk can book any free time.</p>
       </div>
       <div class="section-title">Cash float</div>
       <div class="panel">
