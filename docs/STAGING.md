@@ -68,7 +68,7 @@ Two quiet weeks after go-live, delete the staging service and database, and from
 
 | Variable | Live | Staging |
 |---|---|---|
-| `APP_ENV` | not set (means `production`) | `staging` |
+| `APP_ENV` | not set (means `production`) | `staging`. If it's missing, staging refuses to start (it spots `STAGING_ALLOWED_RECIPIENTS` or "staging" in the Render service name), so it can't act as the live till by mistake. |
 | `STAGING_ALLOWED_RECIPIENTS` | not set | your own mobile and email, comma-separated, e.g. `07700 900123, you@example.com` |
 | `DATABASE_URL` | live database | staging database |
 | `ADMIN_PASSWORD`, `TILL_PASSWORD`, `SESSION_SECRET` | live values | **different** values |

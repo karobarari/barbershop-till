@@ -20,12 +20,20 @@ test('an unknown APP_ENV stops the app instead of guessing', () => {
 
 test('mobiles and emails are compared in one standard form', () => {
   assert.equal(normaliseRecipient('07700 900123'), '+447700900123');
-  assert.equal(normaliseRecipient('+44 (0)7700-900123'.replace('(0)', '')), '+447700900123');
+  assert.equal(normaliseRecipient('+44 (0)7700-900123'), '+447700900123');
+  assert.equal(normaliseRecipient('+44 7700 900123'), '+447700900123');
   assert.equal(normaliseRecipient('447700900123'), '+447700900123');
   assert.equal(normaliseRecipient('00447700900123'), '+447700900123');
   assert.equal(normaliseRecipient(' Me@Example.com '), 'me@example.com');
   assert.equal(normaliseRecipient(''), '');
   assert.equal(normaliseRecipient(null), '');
+});
+
+test('a staging service that forgot APP_ENV refuses to start', () => {
+  assert.throws(() => loadEnv({ STAGING_ALLOWED_RECIPIENTS: '07700900123' }), /APP_ENV is not "staging"/);
+  assert.throws(() => loadEnv({ RENDER_SERVICE_NAME: 'barbershop-staging' }), /looks like the staging service/);
+  assert.equal(loadEnv({ RENDER_SERVICE_NAME: 'barbershop-till' }).isStaging, false);
+  assert.equal(loadEnv({ APP_ENV: 'staging', RENDER_SERVICE_NAME: 'barbershop-staging', STAGING_ALLOWED_RECIPIENTS: 'a@b.c' }).isStaging, true);
 });
 
 test('the live till may message anyone', () => {
