@@ -7,7 +7,8 @@ const { tempDir, removeDir } = require('./helpers');
 const dir = tempDir();
 process.env.PGLITE_DIR = path.join(dir, 'db');
 const db = require('../db');
-const { publicRouter } = require('../lib/public-api');
+const { publicRouter, jsonErrors } = require('../lib/public-api');
+const { clientKey } = require('../lib/rate-limit');
 const { londonParts, addDays, londonTime } = require('../lib/availability');
 
 // The public routes on their own app, with limits high enough for the tests
@@ -16,6 +17,7 @@ function serve(limits = { read: 10000, write: 10000 }) {
   const app = express();
   app.use(express.json());
   app.use('/api/public', publicRouter({ limits }));
+  app.use(jsonErrors);
   const server = app.listen(0);
   server.keepAliveTimeout = 60000;
   return new Promise((r) => server.once('listening', () => r({ server, base: `http://localhost:${server.address().port}` })));
@@ -310,4 +312,64 @@ test('each IP is limited per minute', async () => {
   } finally {
     await new Promise((r) => small.server.close(r));
   }
+});
+
+// ---------- review fixes ----------
+
+test('an existing client\'s email and consent are never changed from a public checkout', async () => {
+  await clear();
+  await db.query(`INSERT INTO clients (name, mobile, source) VALUES ('Desk Client', '+447700900555', 'desk')`);
+  const h = await json(hold());
+  await json(checkout(h.basket_id, [h], { mobile: '07700 900555', email: 'stranger@example.com', marketing_opt_in: true }));
+  const [c] = await db.query(`SELECT name, email, marketing_opt_in FROM clients WHERE mobile = '+447700900555'`);
+  assert.deepEqual(c, { name: 'Desk Client', email: null, marketing_opt_in: false });
+});
+
+test('one address can hold at most 10 times at once, across baskets', async () => {
+  await clear();
+  const times = ['09:00', '10:00', '11:00', '12:00', '13:00'];
+  for (const barber of [joe, ali]) for (const t of times) await json(hold({ barber_id: barber, starts_at: at(t) }));
+  const r = await json(hold({ starts_at: at('15:00') }), 400);
+  assert.match(r.error, /Too many times are being held/);
+  const [{ key }] = await db.query('SELECT DISTINCT client_key AS key FROM holds');
+  assert.ok(key === '127.0.0.1' || key.endsWith('::/64'), key);
+});
+
+test('time off added while a time is held stops the checkout', async () => {
+  await clear();
+  const h = await json(hold({ starts_at: at('15:00') }));
+  await db.query('INSERT INTO time_off (barber_id, starts_at, ends_at) VALUES ($1, $2, $3)', [joe, at('14:00'), at('17:00')]);
+  try {
+    const r = await json(checkout(h.basket_id, [h]), 409);
+    assert.deepEqual(r.failed, [h.hold_id]);
+  } finally {
+    await db.query('DELETE FROM time_off');
+  }
+});
+
+test('a booking the desk has marked arrived can\'t be cancelled from the link', async () => {
+  await clear();
+  const h = await json(hold());
+  const { manage_token: token, bookings } = await json(checkout(h.basket_id, [h]));
+  await db.query(`UPDATE bookings SET status = 'arrived' WHERE id = $1`, [bookings[0].id]);
+  await json(req('POST', `/manage/${token}`, { action: 'cancel', booking_id: bookings[0].id }), 409);
+  await json(req('POST', `/manage/${token}`, { action: 'move', booking_id: bookings[0].id, starts_at: at('14:00') }), 409);
+  const [b] = await db.query('SELECT status FROM bookings WHERE id = $1', [bookings[0].id]);
+  assert.equal(b.status, 'arrived');
+});
+
+test('bad JSON gets a plain JSON error, not a web page', async () => {
+  const res = await fetch(`${base}/api/public/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"name": ' });
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /^{"error":/);
+});
+
+test('client keys: IPv4 as itself, IPv6 by its /64', () => {
+  assert.equal(clientKey('203.0.113.7'), '203.0.113.7');
+  assert.equal(clientKey('::ffff:203.0.113.7'), '203.0.113.7');
+  assert.equal(clientKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd'), '2001:db8:1:2::/64');
+  assert.equal(clientKey('2001:0db8:0001:0002::1'), '2001:db8:1:2::/64');
+  assert.equal(clientKey('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(clientKey('::1'), '0:0:0:0::/64');
+  assert.equal(clientKey(''), 'unknown');
 });

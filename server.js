@@ -4,7 +4,7 @@ const path = require('path');
 const db = require('./db');
 const { loadEnv, envScript, productionConfigProblems, DEV_DEFAULTS } = require('./lib/env');
 const rota = require('./lib/rota');
-const { publicRouter } = require('./lib/public-api');
+const { publicRouter, jsonErrors } = require('./lib/public-api');
 const { freeStarts, deskStarts, SETTING_DEFAULTS } = require('./lib/availability');
 
 let ENV;
@@ -159,7 +159,7 @@ app.get('/api/health', async (req, res) => {
 });
 
 // ---------- public booking (no login) ----------
-app.use('/api/public', publicRouter());
+app.use('/api/public', publicRouter({ showClientIp: ENV.appEnv === 'staging' }));
 
 // ---------- shared ----------
 app.get('/api/shops', auth('till', 'admin'), wrap(async (req, res) => {
@@ -424,6 +424,7 @@ app.get('/api/admin/free-times', auth('admin'), wrap(async (req, res) => {
 }));
 
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
+app.use(jsonErrors);
 
 // `node server.js` starts the app; tests require this file and get the app without starting it.
 if (require.main === module) {
