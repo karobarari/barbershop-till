@@ -8,15 +8,13 @@ Run the steps in order in Claude Code, inside the barbershop-till repo, one step
 
 For every step:
 
-1. Start a new branch: `git checkout -b step-NN-short-name`.
+1. Start from the `bookings` branch, never `main`: `git checkout bookings && git pull`, then `git checkout -b step-NN-short-name`.
 2. Paste the prompt in plan mode (Shift+Tab) first. Read the plan, correct anything wrong, then let it build.
 3. Run `npm test` and click through the change locally (`npm run dev`).
-4. Review the diff line by line, then open a pull request and merge to main. Render deploys main to **staging** automatically, never to the live till.
-5. Check the change on staging (the "done when" checks marked *on staging* happen there).
-6. Release to the live till only after both shops have closed: `git push origin main:live`. Render deploys the `live` branch to the shops. Check the live till still works afterwards.
-7. Tick the step off and note anything left over at the bottom of the step.
+4. Review the diff line by line, then open a pull request **into `bookings`** and merge it. Render deploys `bookings` to the staging site only; check the change there.
+5. Tick the step off and note anything left over at the bottom of the step.
 
-The till is in use every day. Nothing reaches the shops until it has worked on staging and been released after closing.
+`main` is the live till and stays untouched until the go-live merge. If the till needs a fix before then, fix it on `main` as usual, then run `git checkout bookings && git merge main` so the booking work has it too.
 
 If a step is too big for one session, ask Claude Code to split it and finish one half before starting the other. If you fall behind, the steps marked *after launch* can move to January; nothing else can.
 
@@ -53,27 +51,51 @@ Till, owner admin and (from Jan 2027) online bookings for FadeMasters Bramhall (
 - Add or update tests (node:test) with every change; npm test must pass.
 - Keep dependencies minimal; ask before adding one.
 - Small commits on a feature branch. Never push to main.
-- The till is in live use. main deploys to staging only; the live till deploys from the `live` branch. Never push to `live`: Karo releases it after the shops close, once the change works on staging.
-- Changes must not break the till: existing till and admin screens, routes and data keep working exactly as before unless the step says otherwise. Migrations must be safe to run on the live database while it's in use.
 - Plain English in the UI and README. UK spelling.
 ```
 
 **Done when:** Claude Code can answer "what are the rules for this repo?" correctly in a fresh session.
 
-### Staging (do it yourself, before merging anything else)
+### Step 0b: bookings branch and staging site (1–2 hours)
 
-A second copy of the app on Render, with its own database, so every change is tried there before it reaches the shops. Set it up by hand in the Render dashboard, not in `render.yaml`, so a blueprint sync can never touch the live service.
+All booking work is built and tested on a separate staging site with its own copy of the live database. The live till and its data are not touched until the go-live merge, which you rehearse first.
 
-- [ ] Create the `live` branch from main: `git push origin main:live`.
-- [ ] Live service → Settings: change the branch from `main` to `live`. Auto-deploy stays on, but now only `live` deploys to the shops.
-- [ ] Create a new Postgres database `barbershop-db-staging` (Frankfurt). Render only allows one free database per account, so this one will probably need a paid plan.
-- [ ] Create a new web service `barbershop-till-staging` from the same repo, branch `main`, Frankfurt, build `npm install`, start `npm start`, health check `/api/health`.
-- [ ] Give staging its own `DATABASE_URL` (the staging database), `ADMIN_PASSWORD`, `TILL_PASSWORD` and `SESSION_SECRET`, all different from live. Set `NODE_ENV=production`.
-- [ ] Load a copy of the live data into staging: Render's backup/restore of the live database into the staging one, or `pg_dump` from live and `psql` into staging. Repeat before any step that changes the database (Steps 1, 2, 9, 10).
-- [ ] Never send real texts or emails from staging: leave the SMS and email keys unset there (Step 7 logs messages instead).
-- [ ] Never enter the staging URL on a shop tablet.
+**Do it yourself in Render first:**
 
-**Done when:** merging to main changes staging and not the live till, and `git push origin main:live` updates the live till.
+- [ ] Make a staging database from a copy of live: open barbershop-db → Recovery → Point-in-Time Recovery → restore to now, named `barbershop-db-staging`, region Frankfurt. This creates a new database and leaves live as it is.
+- [ ] Note its internal connection string. You will need it when you create the staging service after the Claude Code step.
+
+**Then paste into Claude Code (on `main`, branch `step-0b-staging`):**
+
+```text
+Read CLAUDE.md. We are setting up a safe way to build the booking system without touching the live till or its database.
+
+1. Don't create the bookings branch yourself: I'll create it from main once this pull request is merged, so it includes these changes. From then on every feature branch starts from bookings and every pull request targets bookings, never main, until go-live.
+2. Add an APP_ENV environment variable (production or staging). When APP_ENV=staging:
+   - every page (till, admin, booking, desk) shows a fixed orange banner "STAGING: test copy, not the live system";
+   - lib/notify.js (or, until it exists, a guard at the top of any code that sends messages) never sends real SMS or email. Messages are logged instead, unless the recipient is in STAGING_ALLOWED_RECIPIENTS (comma-separated, for testing on your own phone). The staging database is a copy of live, so it holds real client numbers.
+3. Add scripts/check-migrations.js and run it as part of npm test. It fails if any migration file contains DROP, RENAME, TRUNCATE, ALTER COLUMN ... TYPE, DELETE or UPDATE on existing tables, unless the line ends with a comment "-- allowed: <reason>". Migrations for bookings must only add new tables, new nullable or defaulted columns, and indexes, so the live till keeps working whether the booking code is deployed or not.
+4. Add a GitHub Action that runs npm test on every pull request to main or bookings.
+5. Add to CLAUDE.md: the branch rules from point 1, the additive-only migration rule from point 3, and "never connect to or run scripts against the live database; use staging or local PGlite".
+6. Add docs/STAGING.md explaining in plain English: what staging is, how to refresh its data from live (Render point-in-time recovery into a new database, then swap DATABASE_URL), how to bring till fixes from main into bookings (git merge main), and the go-live merge steps.
+Open the pull request for this step into main: it only adds safety checks and docs, with no change to how the live till behaves (APP_ENV defaults to production).
+```
+
+**Once that pull request is merged, create the branch:**
+
+```text
+git checkout main && git pull
+git checkout -b bookings
+git push -u origin bookings
+```
+
+**Then in Render again:**
+
+- [ ] New → Web Service from the same repo, branch `bookings`, name `barbershop-staging`, Frankfurt, same build and start commands as the till.
+- [ ] Environment variables: `DATABASE_URL` = the staging database's internal URL, `APP_ENV=staging`, `NODE_ENV=production`, and new `ADMIN_PASSWORD`, `TILL_PASSWORD` and `SESSION_SECRET` that are different from live.
+- [ ] Don't put the staging address on any shop tablet.
+
+**Done when:** the staging address shows the orange banner and yesterday's real till entries; a test cut logged on staging doesn't appear in the live admin; and `npm test` fails if you add a `DROP TABLE` line to a test migration.
 
 ## Week 1 (1–7 Dec): foundations
 
@@ -92,7 +114,7 @@ Read CLAUDE.md and docs/booking-plan.md first.
 Write tests for the migration runner and the startup checks. Update the README.
 ```
 
-**Done when:** `npm test` passes; the app starts locally with PGlite; with `NODE_ENV=production` and no `DATABASE_URL` it exits with a clear message; staging starts and the till works on it with a copy of the live data; after release, the live till still works and its data is unchanged.
+**Done when:** `npm test` passes; the app starts locally with PGlite; with `NODE_ENV=production` and no `DATABASE_URL` it exits with a clear message; the till on the staging site still works after deploy.
 
 ### Step 2: booking tables
 
@@ -112,7 +134,7 @@ Add migration 002_bookings.sql for the booking system in docs/booking-plan.md:
 Check btree_gist works in PGlite and say so if it doesn't. Add lib/bookings.js with createBooking, moveBooking, setStatus, each writing a booking_events row in the same transaction. Tests: two overlapping bookings for one barber fail at the database; cancelled ones don't block.
 ```
 
-**Done when:** the overlap test fails at the database, not just in JS, and the migration runs cleanly on staging with a fresh copy of the live data, and the till still works there.
+**Done when:** the overlap test fails at the database, not just in JS, and the migration runs cleanly on the staging site, which holds a copy of the live data.
 
 ### Step 3: availability engine
 
@@ -228,7 +250,7 @@ By 28 December the system is tested end to end, watched, backed up and documente
 ### Step 12: running costs, backups and alerts
 
 ```text
-Update render.yaml for production: paid plans for the web service and database (Frankfurt), NODE_ENV=production, deploying from the `live` branch only (staging stays set up by hand, outside render.yaml), the notifications cron job from Step 7.
+Update render.yaml for production: paid plans for the web service and database (Frankfurt), NODE_ENV=production, autoDeploy from main only, the notifications cron job from Step 7.
 Add scripts/backup.js and a weekly Render cron job: pg_dump the database, gzip it and upload it to storage owned by the business (S3-compatible bucket, keys from env vars), keeping the last 12 weeks. Check pg_dump is available in the cron environment and its version matches the database; if not, use a Docker-based cron job.
 Add error alerts: if the notification job fails 3 runs in a row, or the app logs an unhandled error, email the owners and Karo (reuse lib/notify.js, max one alert per hour).
 Document every environment variable in the README.
@@ -256,8 +278,8 @@ Add npm run e2e and run it in a GitHub Action on every pull request together wit
 Write docs/RUNBOOK.md for the owners in plain English (no code): how to add or remove a barber, change prices and hours, add a holiday, what to do if the site is down, how a backup is restored and who can do it, where every account lives and who pays, and what each alert email means. Keep it to two pages.
 ```
 
-- [ ] 22–24 Dec: owners and front desk use it with test bookings on the live site (test client names start with "TEST").
-- [ ] Fix what they find; delete the test bookings.
+- [ ] 22–24 Dec: owners and front desk use it with test bookings on the staging site (test client names start with "TEST").
+- [ ] Fix what they find.
 - [ ] 28 Dec: code freeze. Tag the release `v1.0.0`.
 
 ## Go-live (29 Dec – 1 Jan) and the dates around it
@@ -272,16 +294,20 @@ No new code after the freeze; this part is running the scripts and switching ove
 
 **29–30 Dec: rehearsal**
 
+- [ ] Refresh staging with a new copy of live (docs/STAGING.md), let `bookings` deploy to it, and check the migrations run cleanly and the till's history and End of day totals are unchanged. This is the go-live merge, rehearsed.
 - [ ] Export clients, services and future bookings from Fresha.
-- [ ] Run Step 10's import with `--dry-run` on a scratch copy of the live database; fix every reported problem.
-- [ ] Run it for real on the scratch copy and check 10 random clients and 10 random bookings against Fresha.
+- [ ] Run Step 10's import with `--dry-run` on staging; fix every reported problem.
+- [ ] Run it for real on staging and check 10 random clients and 10 random bookings against Fresha.
 
 **31 Dec, evening**
 
+- [ ] Make a manual backup of the live database and note the time (for point-in-time recovery).
+- [ ] Open a pull request from `bookings` into `main`, check it's the version tested on staging, and merge it. Render deploys it to live and the new tables are added.
+- [ ] Check `/api/health`, log a test cut in the live till and void it, and check End of day still matches. If anything is wrong: redeploy the previous version in Render and, only if data was damaged, restore the database to the time noted above.
 - [ ] Turn off online booking in Fresha.
 - [ ] Take a fresh export and run the import on the live database (dry run first).
 - [ ] Check tomorrow's diary for both shops against Fresha, booking by booking.
-- [ ] Make a manual backup.
+- [ ] Make another manual backup.
 
 **1 Jan: go live**
 
@@ -296,3 +322,4 @@ No new code after the freeze; this part is running the scripts and switching ove
 - [ ] Keep Fresha open read-only to look things up until about 14 Jan; download all its data before access ends.
 - [ ] Once the last Fresha-paid appointment has passed, remove the Fresha payment button from the till (past entries keep it).
 - [ ] Do Step 11 if it was moved to after launch.
+- [ ] After two quiet weeks: delete the staging service and database, and from then on work on `main` with feature branches.
