@@ -373,3 +373,18 @@ test('client keys: IPv4 as itself, IPv6 by its /64', () => {
   assert.equal(clientKey('::1'), '0:0:0:0::/64');
   assert.equal(clientKey(''), 'unknown');
 });
+
+test('behind Render (3 proxy hops) the limits see the client, not the proxy, and ignore faked addresses', async () => {
+  const app = express();
+  app.set('trust proxy', 3);
+  app.use('/api/public', publicRouter({ showClientIp: true }));
+  const s = app.listen(0);
+  await new Promise((r) => s.once('listening', r));
+  try {
+    const who = async (xff) => (await fetch(`http://localhost:${s.address().port}/api/public/whoami`, { headers: { 'X-Forwarded-For': xff } })).json();
+    assert.equal((await who('148.252.147.50, 104.22.233.50, 10.24.31.5')).ip, '148.252.147.50');
+    assert.equal((await who('1.2.3.4,148.252.147.50, 172.71.178.81, 10.28.190.31')).ip, '148.252.147.50');
+  } finally {
+    await new Promise((r) => s.close(r));
+  }
+});
