@@ -45,6 +45,7 @@ With `NODE_ENV=production` (set in `render.yaml` and on staging) the app **refus
 | `PGLITE_DIR` | Local only: where PGlite keeps its data (default `./data/pglite`). |
 | `APP_ENV` | `production` (the default if not set) or `staging`. Staging shows an orange "STAGING" bar on every page and won't text or email anyone outside `STAGING_ALLOWED_RECIPIENTS`. The app won't start with any other value. See [docs/STAGING.md](docs/STAGING.md). |
 | `STAGING_ALLOWED_RECIPIENTS` | Staging only: comma-separated mobiles and emails that staging may message, for testing (e.g. `07700 900123, you@example.com`). Everyone else's messages are only logged. |
+| `TRUST_PROXY_HOPS` | Optional, default `3`: how many proxies sit in front of the app (on Render: Cloudflare, Render's load balancer and the connection itself). Used to find each client's address for the booking rate limits. If clients all seem to share one address, check `/api/public/whoami` on staging. |
 
 ## Tests
 

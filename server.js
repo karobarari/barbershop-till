@@ -34,9 +34,14 @@ if (!process.env.ADMIN_PASSWORD || !process.env.TILL_PASSWORD) {
 }
 
 const app = express();
-// Render sits in front of the app; trust its X-Forwarded-For so req.ip is the
-// client's address (used by the public rate limits).
-app.set('trust proxy', 1);
+// Requests reach the app through Cloudflare and Render's load balancer, so
+// X-Forwarded-For ends "client, cloudflare, render" and the socket is Render's:
+// trusting 3 hops makes req.ip the client's address (used by the public rate
+// limits). Checked on staging with GET /api/public/whoami. Anything a client
+// adds to the header itself sits further left and is ignored.
+const PROXY_HOPS = Number.isInteger(Number(process.env.TRUST_PROXY_HOPS)) && process.env.TRUST_PROXY_HOPS !== ''
+  ? Number(process.env.TRUST_PROXY_HOPS) : 3;
+app.set('trust proxy', PROXY_HOPS);
 app.use(express.json({ limit: '20kb' }));
 // Staging banner (empty on the live till). Loaded by every page.
 app.get('/env.js', (req, res) => {
