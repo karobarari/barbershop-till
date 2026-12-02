@@ -3,6 +3,8 @@ const crypto = require('crypto');
 const path = require('path');
 const db = require('./db');
 const { loadEnv, envScript, productionConfigProblems, DEV_DEFAULTS } = require('./lib/env');
+const rota = require('./lib/rota');
+const { freeStarts, deskStarts, SETTING_DEFAULTS } = require('./lib/availability');
 
 let ENV;
 try {
@@ -56,8 +58,11 @@ function auth(...roles) {
   };
 }
 
+// Booking errors (lib/bookings.js) carry a plain-English message and a code.
+const BOOKING_STATUS = { INVALID: 400, NOT_FOUND: 404, SLOT_TAKEN: 409, BAD_STATUS: 409, BUSY: 409 };
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
-  console.error(e);
+  if (e.name === 'BookingError') return res.status(BOOKING_STATUS[e.code] || 400).json({ error: e.message, code: e.code });
+  if (!e.status) console.error(e); // a 400 with a plain-English message isn't a fault
   res.status(e.status || 500).json({ error: e.status ? e.message : 'Server error' });
 });
 
@@ -257,7 +262,8 @@ app.put('/api/admin/shops/:id', auth('admin'), wrap(async (req, res) => {
 
 // Barbers
 app.get('/api/admin/barbers', auth('admin'), wrap(async (req, res) => {
-  res.json(await db.query(`SELECT b.id, b.name, b.shop_id, b.active, b.commission_rate::float AS commission_rate
+  res.json(await db.query(`SELECT b.id, b.name, b.shop_id, b.active, b.commission_rate::float AS commission_rate,
+      COALESCE((SELECT json_agg(bs.shop_id ORDER BY bs.shop_id) FROM barber_shops bs WHERE bs.barber_id = b.id), '[]'::json) AS shops
     FROM barbers b ORDER BY b.active DESC, b.shop_id, b.sort, b.name`));
 }));
 
@@ -269,8 +275,8 @@ function barberBody(body) {
   return { name, shop_id: toInt(body.shop_id), active: body.active !== false, rate };
 }
 
-// A barber can always be booked at their home shop (barber_shops); Step 4 adds
-// managing the other shops they work at.
+// A barber can always be booked at their home shop (barber_shops); the other
+// shops they work at are set under Rota (PUT /api/admin/barbers/:id/shops).
 const addHomeShop = (tx, barberId, shopId) =>
   tx.query('INSERT INTO barber_shops (barber_id, shop_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [barberId, shopId]);
 
@@ -298,7 +304,8 @@ app.put('/api/admin/barbers/:id', auth('admin'), wrap(async (req, res) => {
 
 // Services
 app.get('/api/admin/services', auth('admin'), wrap(async (req, res) => {
-  res.json(await db.query('SELECT id, shop_id, name, price_pence, active, sort FROM services ORDER BY shop_id, active DESC, sort, id'));
+  res.json(await db.query(`SELECT id, shop_id, name, price_pence, active, sort, duration_mins, buffer_mins, bookable_online
+    FROM services ORDER BY shop_id, active DESC, sort, id`));
 }));
 
 function serviceBody(body) {
@@ -306,43 +313,107 @@ function serviceBody(body) {
   const price = toInt(body.price_pence, -1);
   if (!name) throw bad('Name required');
   if (price < 0) throw bad('Price required');
-  return { name, price, shop_id: toInt(body.shop_id), active: body.active !== false, sort: toInt(body.sort, 99) };
+  // Booking fields are optional: left out, a new service gets the defaults and an
+  // existing one keeps what it has.
+  const mins = (k, min, max, label) => {
+    if (body[k] === undefined || body[k] === null || body[k] === '') return null;
+    const n = Number(body[k]);
+    if (!Number.isInteger(n) || n < min || n > max) throw bad(`${label} must be ${min} to ${max} minutes`);
+    return n;
+  };
+  const online = body.bookable_online === undefined ? null : body.bookable_online === true;
+  return {
+    name, price, shop_id: toInt(body.shop_id), active: body.active !== false, sort: toInt(body.sort, 99),
+    duration: mins('duration_mins', 5, 480, 'Length'), buffer: mins('buffer_mins', 0, 120, 'Clean-up time'), online,
+  };
 }
 
 app.post('/api/admin/services', auth('admin'), wrap(async (req, res) => {
   const s = serviceBody(req.body);
-  const [row] = await db.query('INSERT INTO services (shop_id, name, price_pence, active, sort) VALUES ($1,$2,$3,$4,$5) RETURNING id',
-    [s.shop_id, s.name, s.price, s.active, s.sort]);
+  const [row] = await db.query(`INSERT INTO services (shop_id, name, price_pence, active, sort, duration_mins, buffer_mins, bookable_online)
+    VALUES ($1,$2,$3,$4,$5,COALESCE($6::int, 30),COALESCE($7::int, 0),COALESCE($8::boolean, TRUE)) RETURNING id`,
+    [s.shop_id, s.name, s.price, s.active, s.sort, s.duration, s.buffer, s.online]);
   res.json(row);
 }));
 
 app.put('/api/admin/services/:id', auth('admin'), wrap(async (req, res) => {
   const s = serviceBody(req.body);
-  await db.query('UPDATE services SET name=$1, price_pence=$2, active=$3, sort=$4 WHERE id=$5',
-    [s.name, s.price, s.active, s.sort, toInt(req.params.id)]);
+  await db.query(`UPDATE services SET name=$1, price_pence=$2, active=$3, sort=$4,
+      duration_mins=COALESCE($6::int, duration_mins), buffer_mins=COALESCE($7::int, buffer_mins),
+      bookable_online=COALESCE($8::boolean, bookable_online)
+    WHERE id=$5`,
+    [s.name, s.price, s.active, s.sort, toInt(req.params.id), s.duration, s.buffer, s.online]);
   res.json({ ok: true });
 }));
 
 // Settings
 app.get('/api/admin/settings', auth('admin'), wrap(async (req, res) => {
   const rows = await db.query('SELECT key, value FROM settings');
-  res.json(Object.fromEntries(rows.map((r) => [r.key, r.value])));
+  const defaults = Object.fromEntries(Object.entries(SETTINGS).filter(([, v]) => v.def !== undefined).map(([k, v]) => [k, String(v.def)]));
+  res.json({ ...defaults, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) });
 }));
 
 // Accepts any of the known settings; each one sent is validated and saved.
-const SETTINGS = { wax_price_pence: 'Wax price', cash_float_pence: 'Cash float' };
+const SETTINGS = {
+  wax_price_pence: { label: 'Wax price', min: 0, max: 100000 },
+  cash_float_pence: { label: 'Cash float', min: 0, max: 100000 },
+  min_notice_mins: { label: 'Minimum notice', min: 0, max: 7 * 24 * 60, def: SETTING_DEFAULTS.min_notice_mins },
+  booking_window_days: { label: 'Booking window', min: 1, max: 365, def: SETTING_DEFAULTS.booking_window_days },
+  reminder_hours: { label: 'Reminder', min: 1, max: 7 * 24, def: 24 },
+};
+const wholeNumber = (v) => (/^\s*\d+\s*$/.test(String(v)) ? Number(v) : -1);
 app.put('/api/admin/settings', auth('admin'), wrap(async (req, res) => {
   const keys = Object.keys(SETTINGS).filter((k) => req.body[k] !== undefined);
   if (!keys.length) throw bad('Nothing to save');
   for (const k of keys) {
-    const v = toInt(req.body[k], -1);
-    if (v < 0 || v > 100000) throw bad(`${SETTINGS[k]} looks wrong`);
+    const v = wholeNumber(req.body[k]);
+    const { label, min, max } = SETTINGS[k];
+    if (v < min || v > max) throw bad(`${label} must be a whole number from ${min} to ${max}`);
   }
   for (const k of keys) {
     await db.query(`INSERT INTO settings (key, value) VALUES ($1, $2)
-      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [k, String(toInt(req.body[k]))]);
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [k, String(wholeNumber(req.body[k]))]);
   }
   res.json({ ok: true });
+}));
+
+// Rota: shops each barber works at, weekly hours, time off (lib/rota.js)
+app.put('/api/admin/barbers/:id/shops', auth('admin'), wrap(async (req, res) => {
+  res.json({ shops: await rota.setShops(req.params.id, req.body.shop_ids) });
+}));
+
+app.get('/api/admin/barbers/:id/hours', auth('admin'), wrap(async (req, res) => {
+  res.json(await rota.getHours(req.params.id, req.query.shopId));
+}));
+
+app.put('/api/admin/barbers/:id/hours', auth('admin'), wrap(async (req, res) => {
+  res.json(await rota.setHours(req.params.id, req.body.shop_id, req.body.hours));
+}));
+
+app.get('/api/admin/time-off', auth('admin'), wrap(async (req, res) => {
+  res.json(await rota.listTimeOff({ barberId: req.query.barberId || null }));
+}));
+
+app.post('/api/admin/time-off', auth('admin'), wrap(async (req, res) => {
+  const b = req.body || {};
+  res.json(await rota.addTimeOff({
+    barberId: b.barber_id, fromDate: b.from_date, fromTime: b.from_time, toDate: b.to_date, toTime: b.to_time, reason: b.reason,
+  }));
+}));
+
+app.delete('/api/admin/time-off/:id', auth('admin'), wrap(async (req, res) => {
+  await rota.removeTimeOff(req.params.id);
+  res.json({ ok: true });
+}));
+
+// The times a barber is free on a day, as clients online and the front desk see them.
+app.get('/api/admin/free-times', auth('admin'), wrap(async (req, res) => {
+  const opts = { barberId: req.query.barberId, shopId: req.query.shopId, serviceId: req.query.serviceId, date: req.query.date };
+  const list = (starts) => starts.map((s) => s.time);
+  const desk = list(await deskStarts(opts));
+  let online = null;
+  try { online = list(await freeStarts(opts)); } catch (e) { if (e.code !== 'INVALID') throw e; }
+  res.json({ online, desk });
 }));
 
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
