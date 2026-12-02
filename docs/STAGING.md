@@ -60,7 +60,7 @@ Then on 31 Dec, **after both shops have closed**:
 2. On GitHub, open a pull request from `bookings` into `main`. Check it's exactly the version tested on staging, then merge it. Render deploys it to the live till and adds the new tables.
 3. Check `/api/health` on the live address, log a test cut in the live till and void it, and check End of day still matches.
 4. If anything is wrong: in Render, redeploy the previous version of `barbershop-till`. Only if data was damaged, restore `barbershop-db` to the time you wrote down.
-5. Carry on with the go-live checklist in `docs/booking-plan.md`.
+5. Carry on with the go-live checklist in `docs/build-steps.md`.
 
 Two quiet weeks after go-live, delete the staging service and database, and from then on work on `main` with feature branches.
 

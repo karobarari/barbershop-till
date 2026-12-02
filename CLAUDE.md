@@ -7,6 +7,7 @@ Till, owner admin and (from Jan 2027) online bookings for FadeMasters Bramhall (
 - Postgres (Render, Frankfurt). PGlite only for local dev and tests.
 - Look and feel: reuse public/styles.css. Screens to copy: public/booking-demo.*
 - Plan and data model: docs/booking-plan.md
+- Build steps: docs/build-steps.md. Do one step per session. Where a step and booking-plan.md differ, the step wins.
 
 ## Rules
 - Money in integer pence. Times as timestamptz in UTC; show and count days in Europe/London.
