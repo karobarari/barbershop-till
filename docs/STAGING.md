@@ -22,7 +22,7 @@ Rules for staging:
 
 1. Each step is built on its own branch, started from `bookings`:
    `git checkout bookings && git pull`, then `git checkout -b step-NN-short-name`.
-2. Its pull request goes **into `bookings`**. GitHub runs `npm test` on it automatically.
+2. Its pull request goes **into `bookings`**. GitHub runs `npm test` on it automatically. Claude Code reviews it, fixes what the review finds and merges it once the tests pass; you don't need to review it.
 3. Once merged, Render deploys `bookings` to staging. Check the change there.
 4. Nothing reaches the shops until the go-live merge (below).
 
