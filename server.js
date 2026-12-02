@@ -2,6 +2,15 @@ const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('./db');
+const { loadEnv, envScript } = require('./lib/env');
+
+let ENV;
+try {
+  ENV = loadEnv();
+} catch (e) {
+  console.error(`Failed to start: ${e.message}`);
+  process.exit(1);
+}
 
 const PORT = process.env.PORT || 3000;
 const TZ = 'Europe/London';
@@ -15,6 +24,10 @@ if (!process.env.ADMIN_PASSWORD || !process.env.TILL_PASSWORD) {
 
 const app = express();
 app.use(express.json());
+// Staging banner (empty on the live till). Loaded by every page.
+app.get('/env.js', (req, res) => {
+  res.type('application/javascript').set('Cache-Control', 'no-store').send(envScript(ENV));
+});
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
 // ---------- helpers ----------
@@ -296,5 +309,5 @@ app.put('/api/admin/settings', auth('admin'), wrap(async (req, res) => {
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 
 db.init().then(() => {
-  app.listen(PORT, () => console.log(`Barbershop till running on http://localhost:${PORT} (${db.isPg ? 'Postgres' : 'local PGlite'})`));
+  app.listen(PORT, () => console.log(`Barbershop till running on http://localhost:${PORT} (${db.isPg ? 'Postgres' : 'local PGlite'}, ${ENV.appEnv})`));
 }).catch((e) => { console.error('Failed to start', e); process.exit(1); });

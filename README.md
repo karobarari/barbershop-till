@@ -39,6 +39,16 @@ For real use, upgrade both on Render, or point `DATABASE_URL` at Supabase or Neo
 | `ADMIN_PASSWORD` | Owner login |
 | `TILL_PASSWORD` | Device setup password for each shop's till |
 | `SESSION_SECRET` | Any long random string |
+| `APP_ENV` | `production` (the default if not set) or `staging`. Staging shows an orange "STAGING" bar on every page and won't text or email anyone outside `STAGING_ALLOWED_RECIPIENTS`. The app won't start with any other value. See [docs/STAGING.md](docs/STAGING.md). |
+| `STAGING_ALLOWED_RECIPIENTS` | Staging only: comma-separated mobiles and emails that staging may message, for testing (e.g. `07700 900123, you@example.com`). Everyone else's messages are only logged. |
+
+## Tests
+
+```bash
+npm test
+```
+
+This checks every database migration only adds to the database (see [docs/STAGING.md](docs/STAGING.md)), then runs the tests in `test/`. GitHub runs it on every pull request into `main` or `bookings`.
 
 ## How the numbers work
 

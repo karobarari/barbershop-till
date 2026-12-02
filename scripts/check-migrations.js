@@ -1,0 +1,173 @@
+#!/usr/bin/env node
+// Checks every migrations/*.sql file only ADDS to the database (new tables, new
+// nullable or defaulted columns, indexes), so the live till keeps working whether
+// or not the booking code is deployed.
+//
+// A statement fails if it contains DROP, RENAME, TRUNCATE, DELETE, UPDATE,
+// ALTER COLUMN ... TYPE or SET NOT NULL, unless one of its lines ends with
+//   -- allowed: <reason>
+// SQL comments and quoted text are ignored, and so are the ON DELETE / ON UPDATE
+// parts of foreign keys, SELECT ... FOR UPDATE and trigger events (BEFORE UPDATE ...).
+//
+// Usage: node scripts/check-migrations.js [migrations-folder]
+
+const fs = require('fs');
+const path = require('path');
+
+const RULES = [
+  { name: 'DROP', re: /\bDROP\b/gi },
+  { name: 'RENAME', re: /\bRENAME\b/gi },
+  { name: 'TRUNCATE', re: /\bTRUNCATE\b/gi },
+  { name: 'DELETE', re: /\bDELETE\b/gi },
+  { name: 'UPDATE', re: /\bUPDATE\b/gi },
+  { name: 'ALTER COLUMN ... TYPE', re: /\bALTER\s+(?:COLUMN\s+)?(?!TABLE\b|COLUMN\b)[\w"]+\s+(?:SET\s+DATA\s+)?TYPE\b/gi },
+  { name: 'SET NOT NULL', re: /\bSET\s+NOT\s+NULL\b/gi },
+];
+
+// Phrases that contain DELETE/UPDATE but don't change existing rows or tables.
+const HARMLESS = [
+  /\bON\s+(?:DELETE|UPDATE)\b/gi, // foreign key actions
+  /\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b/gi, // row locks
+  // trigger events: BEFORE UPDATE OR DELETE ON ..., AFTER INSERT OR UPDATE OF col ON ...
+  /\b(?:BEFORE|AFTER|INSTEAD\s+OF)\s+(?:INSERT|UPDATE|DELETE|TRUNCATE)(?:\s+OF\s+[\w",\s]+?)?(?:\s+OR\s+(?:INSERT|UPDATE|DELETE|TRUNCATE)(?:\s+OF\s+[\w",\s]+?)?)*(?=\s+ON\b)/gi,
+];
+
+const ALLOWED = /^--\s*allowed:\s*\S/i;
+
+// Blanks out comments and quoted strings (keeping line breaks so line numbers stay
+// right), and records which characters sit inside $$-quoted function bodies, so
+// statements can be split on semicolons correctly.
+function scan(sql) {
+  const out = sql.split('');
+  const inBody = new Uint8Array(sql.length);
+  const comments = []; // { offset, text } for -- comments
+  const blank = (from, to) => { for (let k = from; k < to; k++) if (out[k] !== '\n' && out[k] !== '\r') out[k] = ' '; };
+  const isIdent = (c) => c !== undefined && /[A-Za-z0-9_$]/.test(c);
+  let i = 0;
+  while (i < sql.length) {
+    const c = sql[i];
+    const next = sql[i + 1];
+    if (c === '-' && next === '-') {
+      let end = sql.indexOf('\n', i);
+      if (end === -1) end = sql.length;
+      comments.push({ offset: i, text: sql.slice(i, end).replace(/\r$/, '').trim() });
+      blank(i, end);
+      i = end;
+    } else if (c === '/' && next === '*') {
+      let depth = 1;
+      let j = i + 2;
+      while (j < sql.length && depth) {
+        if (sql[j] === '/' && sql[j + 1] === '*') { depth++; j += 2; } else if (sql[j] === '*' && sql[j + 1] === '/') { depth--; j += 2; } else j++;
+      }
+      blank(i, j);
+      i = j;
+    } else if (c === "'") {
+      const escapes = (sql[i - 1] === 'E' || sql[i - 1] === 'e') && !isIdent(sql[i - 2]);
+      let j = i + 1;
+      while (j < sql.length) {
+        if (escapes && sql[j] === '\\') { j += 2; continue; }
+        if (sql[j] === "'") { if (sql[j + 1] === "'") { j += 2; continue; } break; }
+        j++;
+      }
+      blank(i, j + 1);
+      i = j + 1;
+    } else if (c === '"') {
+      // Quoted names are kept (they're part of the statement), just skipped over
+      // so a ; or -- inside one isn't misread.
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === '"') { if (sql[j + 1] === '"') { j += 2; continue; } break; }
+        j++;
+      }
+      i = j + 1;
+    } else if (c === '$' && !isIdent(sql[i - 1])) {
+      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+      if (!m) { i++; continue; }
+      const tag = m[0];
+      const start = i + tag.length;
+      let end = sql.indexOf(tag, start);
+      if (end === -1) end = sql.length;
+      // The body is code (DO blocks, functions): scan it too, then mark it so its
+      // semicolons don't split the outer statement.
+      const body = scan(sql.slice(start, end));
+      for (let k = 0; k < body.code.length; k++) out[start + k] = body.code[k];
+      for (const cm of body.comments) comments.push({ offset: start + cm.offset, text: cm.text });
+      for (let k = i; k < end + tag.length && k < sql.length; k++) inBody[k] = 1;
+      blank(i, start);
+      blank(end, Math.min(end + tag.length, sql.length));
+      i = end + tag.length;
+    } else {
+      i++;
+    }
+  }
+  return { code: out.join(''), inBody, comments };
+}
+
+function lineAt(sql, offset) {
+  let line = 1;
+  for (let k = 0; k < offset && k < sql.length; k++) if (sql[k] === '\n') line++;
+  return line;
+}
+
+// Returns a list of problems: { line, rule, statement }.
+function checkSql(sql) {
+  const { code, inBody, comments } = scan(sql);
+  const allowedLines = new Set(comments.filter((c) => ALLOWED.test(c.text)).map((c) => lineAt(sql, c.offset)));
+
+  // Split into statements on semicolons outside $$ bodies.
+  const statements = [];
+  let start = 0;
+  for (let k = 0; k <= code.length; k++) {
+    if (k === code.length || (code[k] === ';' && !inBody[k])) {
+      if (code.slice(start, k).trim()) statements.push({ start, end: k });
+      start = k + 1;
+    }
+  }
+
+  const problems = [];
+  for (const st of statements) {
+    let text = code.slice(st.start, st.end);
+    for (const re of HARMLESS) text = text.replace(re, (m) => m.replace(/[^\n]/g, ' '));
+    const firstLine = lineAt(sql, st.start + (text.length - text.trimStart().length));
+    const lastLine = lineAt(sql, Math.min(st.end, sql.length - 1));
+    let allowed = false;
+    for (let l = firstLine; l <= lastLine; l++) if (allowedLines.has(l)) allowed = true;
+    if (allowed) continue;
+    for (const rule of RULES) {
+      rule.re.lastIndex = 0;
+      const m = rule.re.exec(text);
+      if (m) {
+        problems.push({
+          line: lineAt(sql, st.start + m.index),
+          rule: rule.name,
+          statement: text.replace(/\s+/g, ' ').trim().slice(0, 100),
+        });
+      }
+    }
+  }
+  return problems.sort((a, b) => a.line - b.line);
+}
+
+function checkDir(dir) {
+  if (!fs.existsSync(dir)) return { files: 0, problems: [] };
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+  const problems = [];
+  for (const f of files) {
+    for (const p of checkSql(fs.readFileSync(path.join(dir, f), 'utf8'))) problems.push({ file: f, ...p });
+  }
+  return { files: files.length, problems };
+}
+
+if (require.main === module) {
+  const dir = path.resolve(process.argv[2] || path.join(__dirname, '..', 'migrations'));
+  const { files, problems } = checkDir(dir);
+  if (problems.length) {
+    console.error('Migration check failed. Migrations must only add to the database, so the live till keeps working.\n');
+    for (const p of problems) console.error(`  migrations/${p.file}:${p.line}  ${p.rule}  ${p.statement}`);
+    console.error('\nIf a change to existing data or tables is really needed, end that line with "-- allowed: <reason>".');
+    process.exit(1);
+  }
+  console.log(files ? `Migration check passed (${files} file${files === 1 ? '' : 's'}).` : 'Migration check passed (no migrations yet).');
+}
+
+module.exports = { checkSql, checkDir };
