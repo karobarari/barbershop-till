@@ -175,14 +175,24 @@ function checkSql(sql) {
     const altered = ALTER_TABLE.exec(text);
     if (altered && !newTables.has(tableKey(altered[1]))) {
       for (const rule of EXISTING_TABLE_RULES) firstAllowed(rule);
-      // ADD COLUMN ... NOT NULL without a DEFAULT fails on a table that has rows.
+      // New columns on an existing table: NOT NULL without a DEFAULT fails on a
+      // table that has rows, and a column's own CHECK / REFERENCES / UNIQUE is a
+      // constraint on that table too (it must hold for every row the till writes).
+      let notNullReported = false;
+      let constraintReported = false;
       for (const clause of splitTopLevel(text, altered.index + altered[0].length)) {
         if (!/^\s*ADD\b(?!\s+(?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b)/i.test(clause.text)) continue;
         const nn = /\bNOT\s+NULL\b/i.exec(clause.text);
-        if (nn && !/\b(?:DEFAULT|GENERATED)\b/i.test(clause.text)) {
+        if (!notNullReported && nn && !/\b(?:DEFAULT|GENERATED)\b/i.test(clause.text)) {
           const before = problems.length;
           report('ADD COLUMN ... NOT NULL without DEFAULT', clause.start + nn.index);
-          if (problems.length > before) break;
+          notNullReported = problems.length > before;
+        }
+        const inline = /\b(?:CHECK|REFERENCES|UNIQUE|PRIMARY\s+KEY)\b/i.exec(clause.text);
+        if (!constraintReported && inline) {
+          const before = problems.length;
+          report('ADD COLUMN with its own constraint', clause.start + inline.index);
+          constraintReported = problems.length > before;
         }
       }
     }

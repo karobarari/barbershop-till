@@ -226,6 +226,84 @@ test('undoing a no-show fails if the time has been rebooked', async () => {
   assert.equal(still.status, 'noshow');
 });
 
+test("a service's clean-up gap (buffer) must be free too", async () => {
+  await clear();
+  await db.query('UPDATE services SET buffer_mins = 10 WHERE id = $1', [fade.id]);
+  try {
+    await book({ serviceId: fade.id, startsAt: at('10:00') }); // 10:00-10:30, then 10 min clean-up
+    await assert.rejects(book({ startsAt: at('10:30') }), (e) => e.code === 'SLOT_TAKEN'); // inside the gap
+    await book({ startsAt: at('10:40') }); // straight after the gap
+    // A new Fade needs its own gap before the next booking.
+    await book({ startsAt: at('11:30') });
+    await assert.rejects(book({ serviceId: fade.id, startsAt: at('11:00') }), (e) => e.code === 'SLOT_TAKEN');
+    await book({ serviceId: fade.id, startsAt: at('12:00') });
+  } finally {
+    await db.query('UPDATE services SET buffer_mins = 0 WHERE id = $1', [fade.id]);
+  }
+});
+
+test("online bookings can't be made for services that aren't bookable online", async () => {
+  await clear();
+  const [wax] = await db.query(`SELECT id FROM services WHERE shop_id = 1 AND name = 'Hair Wax'`);
+  await assert.rejects(book({ serviceId: wax.id, channel: 'online' }), (e) => e.code === 'INVALID' && /can't be booked online/.test(e.message));
+  await book({ serviceId: wax.id, channel: 'phone' }); // the desk still can
+});
+
+test('missing or bad ids give a clear INVALID error, not a database error', async () => {
+  await clear();
+  await assert.rejects(book({ barberId: undefined }), (e) => e.code === 'INVALID' && /Barber/.test(e.message));
+  await assert.rejects(book({ shopId: 'abc' }), (e) => e.code === 'INVALID');
+  await assert.rejects(book({ serviceId: 1.5 }), (e) => e.code === 'INVALID');
+  await assert.rejects(book({ clientId: 999999 }), (e) => e.code === 'INVALID' && /not found/.test(e.message));
+  await assert.rejects(moveBooking('x', { startsAt: at('10:00') }, 'desk'), (e) => e.code === 'INVALID');
+  await assert.rejects(setStatus(null, 'arrived', 'desk'), (e) => e.code === 'INVALID');
+});
+
+test("moving to the other shop switches to that shop's matching service", async () => {
+  await clear();
+  await db.query('UPDATE services SET price_pence = 2500, duration_mins = 45 WHERE id = $1', [haleCut.id]);
+  try {
+    const a = await book({ startsAt: at('10:00') }); // Joe, Bramhall Haircut
+    const moved = await moveBooking(a.id, { startsAt: at('14:00'), shopId: 2 }, 'desk');
+    assert.equal(moved.shop_id, 2);
+    assert.equal(moved.service_id, haleCut.id);
+    assert.equal(moved.price_pence, 2500);
+    assert.equal(new Date(moved.ends_at) - new Date(moved.starts_at), 45 * 60000);
+    const [ev] = (await eventsFor(a.id)).filter((e) => e.action === 'moved');
+    assert.equal(ev.details.from.service_id, cut.id);
+    assert.equal(ev.details.to.service_id, haleCut.id);
+    // Fade isn't on Hale's list under that name... Skin/Taper Fade is, so check a service Hale lacks.
+    await db.query(`UPDATE services SET active = false WHERE shop_id = 2 AND name = 'Skin/Taper Fade'`);
+    const f = await book({ serviceId: fade.id, startsAt: at('16:00') });
+    await assert.rejects(moveBooking(f.id, { startsAt: at('16:00'), shopId: 2 }, 'desk'), (e) => e.code === 'INVALID' && /not offered at the other shop/.test(e.message));
+  } finally {
+    await db.query('UPDATE services SET price_pence = $2, duration_mins = $3 WHERE id = $1', [haleCut.id, haleCut.price_pence, haleCut.duration_mins]);
+    await db.query(`UPDATE services SET active = true WHERE shop_id = 2 AND name = 'Skin/Taper Fade'`);
+  }
+});
+
+test('database errors become plain booking errors', () => {
+  const { translateDbError } = require('../lib/bookings');
+  assert.equal(translateDbError({ code: '23P01' }).code, 'SLOT_TAKEN');
+  assert.equal(translateDbError({ code: '23503' }).code, 'INVALID');
+  assert.equal(translateDbError({ code: '40P01' }).code, 'BUSY');
+  const other = new Error('x');
+  assert.equal(translateDbError(other), other);
+});
+
+test('a checkout that locks all its barbers first can book several in one transaction', async () => {
+  await clear();
+  const { lockBarbers } = require('../lib/bookings');
+  const made = await db.transaction(async (tx) => {
+    await lockBarbers(tx, ali, joe); // any order in; taken in id order
+    const one = await createBooking({ shopId: 1, barberId: ali, serviceId: cut.id, startsAt: at('09:00'), channel: 'online', createdBy: 'online', checkoutId: 'co3' }, { tx });
+    const two = await createBooking({ shopId: 1, barberId: joe, serviceId: cut.id, startsAt: at('09:00'), channel: 'online', createdBy: 'online', checkoutId: 'co3' }, { tx });
+    return [one, two];
+  });
+  assert.equal(made.length, 2);
+  assert.equal((await db.query(`SELECT * FROM bookings WHERE checkout_id = 'co3'`)).length, 2);
+});
+
 test('several bookings in one transaction are saved together or not at all', async () => {
   await clear();
   await book({ barberId: ali, startsAt: at('15:00') });

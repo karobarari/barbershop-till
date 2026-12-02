@@ -11,8 +11,8 @@ UPDATE shops SET name = 'Hale' WHERE id = 2 AND name = 'Shop 2'; -- allowed: ren
 
 -- Services: how long each takes, the clean-up gap after it, and whether clients
 -- can book it online.
-ALTER TABLE services ADD COLUMN IF NOT EXISTS duration_mins INT NOT NULL DEFAULT 30 CHECK (duration_mins > 0 AND duration_mins <= 480);
-ALTER TABLE services ADD COLUMN IF NOT EXISTS buffer_mins INT NOT NULL DEFAULT 0 CHECK (buffer_mins >= 0 AND buffer_mins <= 120);
+ALTER TABLE services ADD COLUMN IF NOT EXISTS duration_mins INT NOT NULL DEFAULT 30 CHECK (duration_mins > 0 AND duration_mins <= 480); -- allowed: check on the new column only; the default 30 satisfies it for every till row
+ALTER TABLE services ADD COLUMN IF NOT EXISTS buffer_mins INT NOT NULL DEFAULT 0 CHECK (buffer_mins >= 0 AND buffer_mins <= 120); -- allowed: check on the new column only; the default 0 satisfies it for every till row
 ALTER TABLE services ADD COLUMN IF NOT EXISTS bookable_online BOOLEAN NOT NULL DEFAULT TRUE;
 UPDATE services SET bookable_online = FALSE WHERE lower(name) = 'hair wax'; -- allowed: Hair Wax is not bookable
 
@@ -144,5 +144,5 @@ CREATE TABLE notifications (
 CREATE INDEX notifications_due_idx ON notifications (send_at) WHERE status = 'pending';
 
 -- Till entries can point at the booking they came from (Step 9). Empty for walk-ins.
-ALTER TABLE till_entries ADD COLUMN IF NOT EXISTS booking_id INT REFERENCES bookings(id);
+ALTER TABLE till_entries ADD COLUMN IF NOT EXISTS booking_id INT REFERENCES bookings(id); -- allowed: empty for every till entry until Step 9 links one
 CREATE INDEX till_entries_booking_idx ON till_entries (booking_id) WHERE booking_id IS NOT NULL;
