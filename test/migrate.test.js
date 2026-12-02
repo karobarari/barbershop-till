@@ -8,7 +8,7 @@ const { freshPglite, migrationsDir, removeDir, quietLog } = require('./helpers')
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 const tables = async (db) => (await rows(db, `SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY 1`)).map((r) => r.table_name);
 
-const ALL_MIGRATIONS = ['001_till.sql', '002_bookings.sql'];
+const ALL_MIGRATIONS = ['001_till.sql', '002_bookings.sql', '003_time_off_cancel.sql'];
 const TILL_TABLES = ['barbers', 'services', 'settings', 'shops', 'till_entries'];
 const BOOKING_TABLES = ['barber_shops', 'booking_events', 'bookings', 'clients', 'holds', 'notifications', 'time_off', 'working_hours'];
 

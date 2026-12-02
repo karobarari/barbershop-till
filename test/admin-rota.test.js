@@ -146,7 +146,7 @@ test('a shop can\'t be taken away while there are bookings there; otherwise its 
   // Saturday hours at Hale may not include this weekday, so book straight in.
   const b = await createBooking({ shopId: 2, barberId: joe, serviceId: haleCut.id, startsAt: start, channel: 'phone', createdBy: 'test' });
   const res = await json(await call('PUT', `/api/admin/barbers/${joe}/shops`, { shop_ids: [1] }), 400);
-  assert.match(res.error, /1 upcoming booking/);
+  assert.match(res.error, /1 booking still to come/);
   await db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [b.id]);
   await json(await call('PUT', `/api/admin/barbers/${joe}/shops`, { shop_ids: [1] }));
   assert.deepEqual(await rotaHale(), []);
@@ -218,4 +218,49 @@ test('free times follow the rota and time off', async () => {
   assert.equal(w.online, null);
   assert.ok(w.desk.length > 0);
   await json(await call('GET', `/api/admin/free-times?${new URLSearchParams({ barberId: joe, shopId: 1, serviceId: cut.id, date: 'soon' })}`), 400);
+});
+
+// ---------- review fixes ----------
+
+test('removed time off is kept, marked cancelled, and stops blocking', async () => {
+  const wd = weekdayOf(inWeek);
+  await json(await call('PUT', `/api/admin/barbers/${joe}/hours`, { shop_id: 1, hours: [{ weekday: wd, start: '09:00', end: '12:00' }] }));
+  await db.query(`UPDATE time_off SET cancelled_at = now() WHERE barber_id = $1 AND cancelled_at IS NULL`, [joe]);
+  const { timeOff } = await json(await call('POST', '/api/admin/time-off', { barber_id: joe, from_date: inWeek, reason: 'Wedding' }));
+  const free = async () => (await json(await call('GET', `/api/admin/free-times?${new URLSearchParams({ barberId: joe, shopId: 1, serviceId: cut.id, date: inWeek })}`))).desk;
+  assert.deepEqual(await free(), []);
+  await json(await call('DELETE', `/api/admin/time-off/${timeOff.id}`));
+  const [row] = await db.query('SELECT cancelled_at FROM time_off WHERE id = $1', [timeOff.id]);
+  assert.ok(row.cancelled_at, 'still there, marked cancelled');
+  assert.equal((await free())[0], '09:00');
+  assert.ok(!(await json(await call('GET', `/api/admin/time-off?barberId=${joe}`))).some((t) => t.id === timeOff.id));
+  // Time off that's already over can't be removed.
+  const [{ id: past }] = await db.query(
+    `INSERT INTO time_off (barber_id, starts_at, ends_at) VALUES ($1, now() - interval '2 days', now() - interval '1 day') RETURNING id`, [joe]);
+  await json(await call('DELETE', `/api/admin/time-off/${past}`), 404);
+});
+
+test('a shop with a client in the chair right now can\'t be taken away', async () => {
+  await json(await call('PUT', `/api/admin/barbers/${joe}/shops`, { shop_ids: [1, 2] }));
+  const b = await createBooking({ shopId: 2, barberId: joe, serviceId: haleCut.id, startsAt: new Date(Date.now() - 10 * 60000), channel: 'walkin', createdBy: 'test' });
+  await json(await call('PUT', `/api/admin/barbers/${joe}/shops`, { shop_ids: [1] }), 400);
+  await db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [b.id]);
+});
+
+test('time off only reports bookings still to come', async () => {
+  const done = await createBooking({ shopId: 1, barberId: joe, serviceId: cut.id, startsAt: new Date(Date.now() - 3 * 3600000), channel: 'walkin', createdBy: 'test' });
+  await db.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [done.id]);
+  const later = await createBooking({ shopId: 1, barberId: joe, serviceId: cut.id, startsAt: new Date(Date.now() + 3 * 3600000), channel: 'phone', createdBy: 'test' });
+  const fromDate = londonParts(new Date(Date.now() - 4 * 3600000)).date;
+  const toDate = londonParts(new Date(Date.now() + 4 * 3600000)).date;
+  const r = await json(await call('POST', '/api/admin/time-off', { barber_id: joe, from_date: fromDate, to_date: toDate }));
+  assert.deepEqual(r.clashes.map((c) => c.id), [later.id]);
+  await json(await call('DELETE', `/api/admin/time-off/${r.timeOff.id}`));
+  await db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [later.id]);
+});
+
+test('a blank minutes box uses the default', async () => {
+  const { id } = await json(await call('POST', '/api/admin/services', { shop_id: 1, name: 'Kids cut', price_pence: 1500, duration_mins: '' }));
+  const [row] = await db.query('SELECT duration_mins FROM services WHERE id = $1', [id]);
+  assert.equal(row.duration_mins, 30);
 });

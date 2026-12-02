@@ -10,132 +10,7 @@ $('#login-form').addEventListener('submit', async (ev) => {
     const { token } = await api('/api/admin/login', { method: 'POST', body: { password: $('#login-pw').value } });
     store('admin_token', token);
     $('#login-pw').value = '';
-    $('#booking-form').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  try {
-    await api('/api/admin/settings', { method: 'PUT', body: { min_notice_mins: $('#set-notice').value, booking_window_days: $('#set-window').value, reminder_hours: $('#set-reminder').value } });
-    toast('Online booking settings saved');
-  } catch (e) { toast(e.message, true); }
-});
-
-// ---------- rota & time off ----------
-const DAYS = [[1, 'Monday'], [2, 'Tuesday'], [3, 'Wednesday'], [4, 'Thursday'], [5, 'Friday'], [6, 'Saturday'], [0, 'Sunday']];
-const rotaBarber = () => state.barbers.find((b) => String(b.id) === $('#rota-barber').value);
-
-async function loadRota() {
-  state.barbers = await api('/api/admin/barbers');
-  const active = state.barbers.filter((b) => b.active);
-  const keep = $('#rota-barber').value;
-  $('#rota-barber').innerHTML = active.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('') || '<option value="">No barbers yet</option>';
-  if (keep && active.some((b) => String(b.id) === keep)) $('#rota-barber').value = keep;
-  if (!$('#free-date').value) $('#free-date').value = state.today || new Date().toISOString().slice(0, 10);
-  await showBarber();
-}
-
-async function showBarber() {
-  const b = rotaBarber();
-  if (!b) { $('#works-boxes').innerHTML = ''; $('#rota-rows').innerHTML = ''; $('#off-rows').innerHTML = ''; return; }
-  $('#works-boxes').innerHTML = state.shops.map((s) => `
-    <label class="row-inline" style="gap:6px"><input type="checkbox" value="${s.id}" ${b.shops.includes(s.id) ? 'checked' : ''}
-      ${s.id === b.shop_id ? 'disabled' : ''} style="width:22px;height:22px"> ${esc(s.name)}</label>`).join('');
-  const keep = $('#rota-shop').value;
-  const shops = state.shops.filter((s) => b.shops.includes(s.id));
-  $('#rota-shop').innerHTML = shops.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
-  $('#rota-shop').value = shops.some((s) => String(s.id) === keep) ? keep : String(b.shop_id);
-  await Promise.all([showHours(), showTimeOff()]);
-}
-
-async function showHours() {
-  const b = rotaBarber();
-  const shopId = Number($('#rota-shop').value);
-  if (!b || !shopId) return;
-  $('#rota-shop-name').textContent = state.shops.find((s) => s.id === shopId)?.name || '';
-  const hours = await api(`/api/admin/barbers/${b.id}/hours?shopId=${shopId}`);
-  const split = new Set(hours.filter((h, i) => hours.findIndex((x) => x.weekday === h.weekday) !== i).map((h) => h.weekday));
-  $('#rota-rows').innerHTML = DAYS.map(([wd, name]) => {
-    const h = hours.find((x) => x.weekday === wd);
-    return `<tr data-wd="${wd}">
-      <td>${name}${split.has(wd) ? ' <span class="muted">(split shift: saving keeps only the first part)</span>' : ''}</td>
-      <td><input type="checkbox" data-f="works" ${h ? 'checked' : ''} style="width:22px;height:22px"></td>
-      <td><input type="time" data-f="start" step="900" value="${h ? h.start : '09:00'}"></td>
-      <td><input type="time" data-f="end" step="900" value="${h ? h.end : '18:00'}"></td>
-    </tr>`;
-  }).join('');
-  const services = state.services.length ? state.services : (state.services = await api('/api/admin/services'));
-  $('#free-service').innerHTML = services.filter((s) => s.shop_id === shopId && s.active)
-    .map((s) => `<option value="${s.id}">${esc(s.name)} (${s.duration_mins} min)</option>`).join('');
-  $('#free-out').innerHTML = '';
-}
-
-async function showTimeOff() {
-  const b = rotaBarber();
-  if (!b) return;
-  const list = await api('/api/admin/time-off?barberId=' + b.id);
-  const when = (local) => { const [d, t] = local.split(' '); return `${prettyDate(d)} ${t}`; };
-  $('#off-rows').innerHTML = list.map((t) => `<tr>
-      <td>${when(t.starts_local)}</td><td>${when(t.ends_local)}</td><td>${esc(t.reason || '')}</td>
-      <td><button class="btn small" data-off="${t.id}">Remove</button></td>
-    </tr>`).join('') || '<tr><td colspan="4" class="muted">No time off booked.</td></tr>';
-}
-
-$('#rota-barber').addEventListener('change', showBarber);
-$('#rota-shop').addEventListener('change', showHours);
-
-$('#works-form').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const b = rotaBarber();
-  const ids = [...$('#works-boxes').querySelectorAll('input:checked')].map((i) => Number(i.value));
-  try {
-    await api(`/api/admin/barbers/${b.id}/shops`, { method: 'PUT', body: { shop_ids: ids } });
-    toast('Saved');
-    await loadRota();
-  } catch (e) { toast(e.message, true); }
-});
-
-$('#rota-save').addEventListener('click', async () => {
-  const b = rotaBarber();
-  const hours = [...$('#rota-rows').querySelectorAll('tr')]
-    .filter((tr) => tr.querySelector('[data-f="works"]').checked)
-    .map((tr) => ({ weekday: Number(tr.dataset.wd), start: tr.querySelector('[data-f="start"]').value, end: tr.querySelector('[data-f="end"]').value }));
-  try {
-    await api(`/api/admin/barbers/${b.id}/hours`, { method: 'PUT', body: { shop_id: Number($('#rota-shop').value), hours } });
-    toast('Hours saved');
-    await showHours();
-  } catch (e) { toast(e.message, true); }
-});
-
-$('#off-form').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  try {
-    const r = await api('/api/admin/time-off', { method: 'POST', body: {
-      barber_id: rotaBarber().id, from_date: $('#off-from-date').value, from_time: $('#off-from-time').value,
-      to_date: $('#off-to-date').value, to_time: $('#off-to-time').value, reason: $('#off-reason').value,
-    } });
-    for (const id of ['#off-from-date', '#off-from-time', '#off-to-date', '#off-to-time', '#off-reason']) $(id).value = '';
-    const n = r.clashes.length;
-    toast(n ? `Time off added. ${n} booking${n === 1 ? '' : 's'} in that time need${n === 1 ? 's' : ''} moving.` : 'Time off added', n > 0);
-    await showTimeOff();
-  } catch (e) { toast(e.message, true); }
-});
-
-$('#off-rows').addEventListener('click', async (ev) => {
-  const btn = ev.target.closest('[data-off]');
-  if (!btn || !confirm('Remove this time off?')) return;
-  try { await api('/api/admin/time-off/' + btn.dataset.off, { method: 'DELETE' }); toast('Time off removed'); } catch (e) { toast(e.message, true); }
-  showTimeOff();
-});
-
-$('#free-form').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const q = new URLSearchParams({ barberId: rotaBarber().id, shopId: $('#rota-shop').value, serviceId: $('#free-service').value, date: $('#free-date').value });
-  try {
-    const r = await api('/api/admin/free-times?' + q);
-    const line = (label, list) => `<p style="margin:0 0 8px"><b>${label}:</b> ${list === null ? 'not bookable online' : list.length ? list.map(esc).join(', ') : 'no free times'}</p>`;
-    $('#free-out').innerHTML = line('Online', r.online) + line('Front desk', r.desk);
-  } catch (e) { toast(e.message, true); }
-});
-
-boot();
+    boot();
   } catch (e) { $('#login-err').textContent = e.message; }
 });
 
@@ -346,7 +221,7 @@ $('#svc-add').addEventListener('submit', async (ev) => {
   const shopId = Number($('#svc-shop').value);
   const sort = Math.max(-1, ...state.services.filter((s) => s.shop_id === shopId).map((s) => s.sort)) + 1;
   try {
-    await api('/api/admin/services', { method: 'POST', body: { shop_id: shopId, name: $('#ns-name').value, price_pence: toPence($('#ns-price').value), duration_mins: Number($('#ns-mins').value), sort } });
+    await api('/api/admin/services', { method: 'POST', body: { shop_id: shopId, name: $('#ns-name').value, price_pence: toPence($('#ns-price').value), duration_mins: $('#ns-mins').value, sort } });
     $('#ns-name').value = ''; $('#ns-price').value = ''; $('#ns-mins').value = '30';
     toast('Service added');
     loadServices();
@@ -360,7 +235,7 @@ $('#svc-rows').addEventListener('click', async (ev) => {
   try {
     await api('/api/admin/services/' + tr.dataset.id, { method: 'PUT', body: {
       name: f('name').value, price_pence: toPence(f('price').value), active: f('active').checked, sort: Number(f('sort').value),
-      duration_mins: Number(f('mins').value), buffer_mins: Number(f('buffer').value), bookable_online: f('online').checked,
+      duration_mins: f('mins').value, buffer_mins: f('buffer').value, bookable_online: f('online').checked,
     } });
     toast('Saved');
     loadServices();
@@ -401,6 +276,145 @@ $('#wax-form').addEventListener('submit', async (ev) => {
 $('#float-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   try { await api('/api/admin/settings', { method: 'PUT', body: { cash_float_pence: toPence($('#cash-float').value) } }); toast('Cash float saved'); } catch (e) { toast(e.message, true); }
+});
+
+$('#booking-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    await api('/api/admin/settings', { method: 'PUT', body: { min_notice_mins: $('#set-notice').value, booking_window_days: $('#set-window').value, reminder_hours: $('#set-reminder').value } });
+    toast('Online booking settings saved');
+  } catch (e) { toast(e.message, true); }
+});
+
+// ---------- rota & time off ----------
+const DAYS = [[1, 'Monday'], [2, 'Tuesday'], [3, 'Wednesday'], [4, 'Thursday'], [5, 'Friday'], [6, 'Saturday'], [0, 'Sunday']];
+const rotaBarber = () => state.barbers.find((b) => String(b.id) === $('#rota-barber').value);
+
+async function loadRota() {
+  state.barbers = await api('/api/admin/barbers');
+  const active = state.barbers.filter((b) => b.active);
+  const keep = $('#rota-barber').value;
+  $('#rota-barber').innerHTML = active.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('') || '<option value="">No barbers yet</option>';
+  if (keep && active.some((b) => String(b.id) === keep)) $('#rota-barber').value = keep;
+  if (!$('#free-date').value) $('#free-date').value = state.today || new Date().toISOString().slice(0, 10);
+  await showBarber();
+}
+
+async function showBarber() {
+  const b = rotaBarber();
+  if (!b) { $('#works-boxes').innerHTML = ''; $('#rota-rows').innerHTML = ''; $('#off-rows').innerHTML = ''; return; }
+  $('#works-boxes').innerHTML = state.shops.map((s) => `
+    <label class="row-inline" style="gap:6px"><input type="checkbox" value="${s.id}" ${b.shops.includes(s.id) ? 'checked' : ''}
+      ${s.id === b.shop_id ? 'disabled' : ''} style="width:22px;height:22px"> ${esc(s.name)}</label>`).join('');
+  const keep = $('#rota-shop').value;
+  const shops = state.shops.filter((s) => b.shops.includes(s.id));
+  $('#rota-shop').innerHTML = shops.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  $('#rota-shop').value = shops.some((s) => String(s.id) === keep) ? keep : String(b.shop_id);
+  await Promise.all([showHours(), showTimeOff()]);
+}
+
+async function showHours() {
+  const b = rotaBarber();
+  const shopId = Number($('#rota-shop').value);
+  if (!b || !shopId) return;
+  $('#rota-shop-name').textContent = state.shops.find((s) => s.id === shopId)?.name || '';
+  const hours = await api(`/api/admin/barbers/${b.id}/hours?shopId=${shopId}`);
+  // One row per working period; a split shift shows as two rows for that day.
+  const row = (wd, name, h) => `<tr data-wd="${wd}">
+      <td>${name}</td>
+      <td><input type="checkbox" data-f="works" ${h ? 'checked' : ''} style="width:22px;height:22px" aria-label="Works ${name}"></td>
+      <td><input type="time" data-f="start" step="900" value="${h ? h.start : '09:00'}" aria-label="${name} start"></td>
+      <td><input type="time" data-f="end" step="900" value="${h ? h.end : '18:00'}" aria-label="${name} finish"></td>
+    </tr>`;
+  $('#rota-rows').innerHTML = DAYS.map(([wd, name]) => {
+    const periods = hours.filter((x) => x.weekday === wd);
+    return periods.length ? periods.map((h, i) => row(wd, i ? `${name} (part ${i + 1})` : name, h)).join('') : row(wd, name, null);
+  }).join('');
+  const services = state.services.length ? state.services : (state.services = await api('/api/admin/services'));
+  $('#free-service').innerHTML = services.filter((s) => s.shop_id === shopId && s.active)
+    .map((s) => `<option value="${s.id}">${esc(s.name)} (${s.duration_mins} min)</option>`).join('');
+  $('#free-out').innerHTML = '';
+}
+
+async function showTimeOff() {
+  const b = rotaBarber();
+  if (!b) return;
+  const list = await api('/api/admin/time-off?barberId=' + b.id);
+  const when = (local) => { const [d, t] = local.split(' '); return `${prettyDate(d)} ${t}`; };
+  $('#off-rows').innerHTML = list.map((t) => `<tr>
+      <td>${when(t.starts_local)}</td><td>${when(t.ends_local)}</td><td>${esc(t.reason || '')}</td>
+      <td><button class="btn small" data-off="${t.id}">Remove</button></td>
+    </tr>`).join('') || '<tr><td colspan="4" class="muted">No time off booked.</td></tr>';
+}
+
+$('#rota-barber').addEventListener('change', showBarber);
+$('#rota-shop').addEventListener('change', showHours);
+
+// Returns the chosen barber, or shows a message and returns null.
+function needBarber() {
+  const b = rotaBarber();
+  if (!b) toast('Add an active barber first (Barbers tab)', true);
+  return b || null;
+}
+
+$('#works-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const b = needBarber();
+  if (!b) return;
+  const ids = [...$('#works-boxes').querySelectorAll('input:checked')].map((i) => Number(i.value));
+  try {
+    await api(`/api/admin/barbers/${b.id}/shops`, { method: 'PUT', body: { shop_ids: ids } });
+    toast('Saved');
+    await loadRota();
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#rota-save').addEventListener('click', async () => {
+  const b = needBarber();
+  if (!b) return;
+  const hours = [...$('#rota-rows').querySelectorAll('tr')]
+    .filter((tr) => tr.querySelector('[data-f="works"]').checked)
+    .map((tr) => ({ weekday: Number(tr.dataset.wd), start: tr.querySelector('[data-f="start"]').value, end: tr.querySelector('[data-f="end"]').value }));
+  try {
+    await api(`/api/admin/barbers/${b.id}/hours`, { method: 'PUT', body: { shop_id: Number($('#rota-shop').value), hours } });
+    toast('Hours saved');
+    await showHours();
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#off-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const b = needBarber();
+  if (!b) return;
+  try {
+    const r = await api('/api/admin/time-off', { method: 'POST', body: {
+      barber_id: b.id, from_date: $('#off-from-date').value, from_time: $('#off-from-time').value,
+      to_date: $('#off-to-date').value, to_time: $('#off-to-time').value, reason: $('#off-reason').value,
+    } });
+    for (const id of ['#off-from-date', '#off-from-time', '#off-to-date', '#off-to-time', '#off-reason']) $(id).value = '';
+    const n = r.clashes.length;
+    toast(n ? `Time off added. ${n} booking${n === 1 ? '' : 's'} in that time need${n === 1 ? 's' : ''} moving.` : 'Time off added', n > 0);
+    await showTimeOff();
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#off-rows').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('[data-off]');
+  if (!btn || !confirm('Remove this time off?')) return;
+  try { await api('/api/admin/time-off/' + btn.dataset.off, { method: 'DELETE' }); toast('Time off removed'); } catch (e) { toast(e.message, true); }
+  showTimeOff();
+});
+
+$('#free-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const b = needBarber();
+  if (!b) return;
+  const q = new URLSearchParams({ barberId: b.id, shopId: $('#rota-shop').value, serviceId: $('#free-service').value, date: $('#free-date').value });
+  try {
+    const r = await api('/api/admin/free-times?' + q);
+    const line = (label, list) => `<p style="margin:0 0 8px"><b>${label}:</b> ${list === null ? 'not bookable online' : list.length ? list.map(esc).join(', ') : 'no free times'}</p>`;
+    $('#free-out').innerHTML = line('Online', r.online) + line('Front desk', r.desk);
+  } catch (e) { toast(e.message, true); }
 });
 
 boot();
