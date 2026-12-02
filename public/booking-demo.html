@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <title>FadeMasters booking demo</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/booking-demo.css">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+
+<div class="demo-bar">
+  <strong>Demo</strong>
+  <button type="button" data-view="book">Customer booking</button>
+  <button type="button" data-view="desk">Front desk</button>
+  <span class="note">Sample data, nothing is saved</span>
+</div>
+
+<!-- Customer booking page (public link, phone first) -->
+<div id="view-book" class="hidden">
+  <header class="topbar">
+    <div class="brand"><h1>FadeMasters</h1><span class="sub">Book online</span></div>
+  </header>
+  <main class="book-wrap">
+    <div class="book-head">
+      <button type="button" class="back" id="book-back" data-act="b-back" aria-label="Back">&#8249;</button>
+      <div class="progress" id="book-progress"></div>
+    </div>
+    <div id="book-body"></div>
+  </main>
+  <div class="book-bar hidden" id="book-bar">
+    <div class="inner"><div class="sum" id="bar-sum"></div><div id="bar-right"></div></div>
+  </div>
+</div>
+
+<!-- Front desk diary (shop tablet) -->
+<div id="view-desk" class="hidden">
+  <header class="topbar desk-top">
+    <div class="brand"><h1>Front desk</h1><div class="chips" id="desk-shops"></div></div>
+    <div class="datenav">
+      <button type="button" class="icon-btn" data-act="d-prev" aria-label="Previous day">&#8249;</button>
+      <button type="button" class="btn" data-act="d-today" id="desk-date">Today</button>
+      <button type="button" class="icon-btn" data-act="d-next" aria-label="Next day">&#8250;</button>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn" data-act="d-walkin">Walk-in</button>
+      <button type="button" class="btn primary" data-act="d-new">New booking</button>
+    </div>
+  </header>
+  <main class="wrap wide">
+    <div class="desk-sub">
+      <div class="desk-title" id="desk-title"></div>
+      <div class="desk-stats" id="desk-stats"></div>
+    </div>
+    <div class="diary-wrap" id="diary-wrap"><div class="diary" id="diary"></div></div>
+    <p class="muted small">Tap an empty slot to book it, or tap a booking to check the client in, move it or open it in the till.</p>
+  </main>
+</div>
+
+<!-- Side sheet for booking detail, new booking, till -->
+<div id="overlay" class="overlay hidden"><div class="drawer" id="sheet" role="dialog" aria-modal="true"></div></div>
+
+<script src="/common.js"></script>
+<script src="/booking-demo.js"></script>
+</body>
+</html>
