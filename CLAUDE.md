@@ -19,4 +19,6 @@ Till, owner admin and (from Jan 2027) online bookings for FadeMasters Bramhall (
 - Add or update tests (node:test) with every change; npm test must pass.
 - Keep dependencies minimal; ask before adding one.
 - Small commits on a feature branch. Never push to main.
+- The till is in live use. main deploys to staging only; the live till deploys from the `live` branch. Never push to `live`: Karo releases it after the shops close, once the change works on staging.
+- Changes must not break the till: existing till and admin screens, routes and data keep working exactly as before unless the step says otherwise. Migrations must be safe to run on the live database while it's in use.
 - Plain English in the UI and README. UK spelling.

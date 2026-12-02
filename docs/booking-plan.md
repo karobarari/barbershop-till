@@ -11,8 +11,12 @@ For every step:
 1. Start a new branch: `git checkout -b step-NN-short-name`.
 2. Paste the prompt in plan mode (Shift+Tab) first. Read the plan, correct anything wrong, then let it build.
 3. Run `npm test` and click through the change locally (`npm run dev`).
-4. Review the diff line by line, then open a pull request and merge to main. Render deploys main automatically.
-5. Tick the step off and note anything left over at the bottom of the step.
+4. Review the diff line by line, then open a pull request and merge to main. Render deploys main to **staging** automatically, never to the live till.
+5. Check the change on staging (the "done when" checks marked *on staging* happen there).
+6. Release to the live till only after both shops have closed: `git push origin main:live`. Render deploys the `live` branch to the shops. Check the live till still works afterwards.
+7. Tick the step off and note anything left over at the bottom of the step.
+
+The till is in use every day. Nothing reaches the shops until it has worked on staging and been released after closing.
 
 If a step is too big for one session, ask Claude Code to split it and finish one half before starting the other. If you fall behind, the steps marked *after launch* can move to January; nothing else can.
 
@@ -49,10 +53,27 @@ Till, owner admin and (from Jan 2027) online bookings for FadeMasters Bramhall (
 - Add or update tests (node:test) with every change; npm test must pass.
 - Keep dependencies minimal; ask before adding one.
 - Small commits on a feature branch. Never push to main.
+- The till is in live use. main deploys to staging only; the live till deploys from the `live` branch. Never push to `live`: Karo releases it after the shops close, once the change works on staging.
+- Changes must not break the till: existing till and admin screens, routes and data keep working exactly as before unless the step says otherwise. Migrations must be safe to run on the live database while it's in use.
 - Plain English in the UI and README. UK spelling.
 ```
 
 **Done when:** Claude Code can answer "what are the rules for this repo?" correctly in a fresh session.
+
+### Staging (do it yourself, before merging anything else)
+
+A second copy of the app on Render, with its own database, so every change is tried there before it reaches the shops. Set it up by hand in the Render dashboard, not in `render.yaml`, so a blueprint sync can never touch the live service.
+
+- [ ] Create the `live` branch from main: `git push origin main:live`.
+- [ ] Live service → Settings: change the branch from `main` to `live`. Auto-deploy stays on, but now only `live` deploys to the shops.
+- [ ] Create a new Postgres database `barbershop-db-staging` (Frankfurt). Render only allows one free database per account, so this one will probably need a paid plan.
+- [ ] Create a new web service `barbershop-till-staging` from the same repo, branch `main`, Frankfurt, build `npm install`, start `npm start`, health check `/api/health`.
+- [ ] Give staging its own `DATABASE_URL` (the staging database), `ADMIN_PASSWORD`, `TILL_PASSWORD` and `SESSION_SECRET`, all different from live. Set `NODE_ENV=production`.
+- [ ] Load a copy of the live data into staging: Render's backup/restore of the live database into the staging one, or `pg_dump` from live and `psql` into staging. Repeat before any step that changes the database (Steps 1, 2, 9, 10).
+- [ ] Never send real texts or emails from staging: leave the SMS and email keys unset there (Step 7 logs messages instead).
+- [ ] Never enter the staging URL on a shop tablet.
+
+**Done when:** merging to main changes staging and not the live till, and `git push origin main:live` updates the live till.
 
 ## Week 1 (1–7 Dec): foundations
 
@@ -71,7 +92,7 @@ Read CLAUDE.md and docs/booking-plan.md first.
 Write tests for the migration runner and the startup checks. Update the README.
 ```
 
-**Done when:** `npm test` passes; the app starts locally with PGlite; with `NODE_ENV=production` and no `DATABASE_URL` it exits with a clear message; the live till still works after deploy.
+**Done when:** `npm test` passes; the app starts locally with PGlite; with `NODE_ENV=production` and no `DATABASE_URL` it exits with a clear message; staging starts and the till works on it with a copy of the live data; after release, the live till still works and its data is unchanged.
 
 ### Step 2: booking tables
 
@@ -91,7 +112,7 @@ Add migration 002_bookings.sql for the booking system in docs/booking-plan.md:
 Check btree_gist works in PGlite and say so if it doesn't. Add lib/bookings.js with createBooking, moveBooking, setStatus, each writing a booking_events row in the same transaction. Tests: two overlapping bookings for one barber fail at the database; cancelled ones don't block.
 ```
 
-**Done when:** the overlap test fails at the database, not just in JS, and the migration runs cleanly against a copy of the live database (Render: restore to a new instance, point a local run at it).
+**Done when:** the overlap test fails at the database, not just in JS, and the migration runs cleanly on staging with a fresh copy of the live data, and the till still works there.
 
 ### Step 3: availability engine
 
@@ -207,7 +228,7 @@ By 28 December the system is tested end to end, watched, backed up and documente
 ### Step 12: running costs, backups and alerts
 
 ```text
-Update render.yaml for production: paid plans for the web service and database (Frankfurt), NODE_ENV=production, autoDeploy from main only, the notifications cron job from Step 7.
+Update render.yaml for production: paid plans for the web service and database (Frankfurt), NODE_ENV=production, deploying from the `live` branch only (staging stays set up by hand, outside render.yaml), the notifications cron job from Step 7.
 Add scripts/backup.js and a weekly Render cron job: pg_dump the database, gzip it and upload it to storage owned by the business (S3-compatible bucket, keys from env vars), keeping the last 12 weeks. Check pg_dump is available in the cron environment and its version matches the database; if not, use a Docker-based cron job.
 Add error alerts: if the notification job fails 3 runs in a row, or the app logs an unhandled error, email the owners and Karo (reuse lib/notify.js, max one alert per hour).
 Document every environment variable in the README.
