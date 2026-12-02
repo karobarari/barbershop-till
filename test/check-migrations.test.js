@@ -109,15 +109,61 @@ test('trigger events and row locks pass, but a trigger body that updates fails',
   `), []);
 });
 
-test("the till's current schema passes once its DROP CONSTRAINT line is marked", () => {
-  const dbjs = fs.readFileSync(path.join(__dirname, '..', 'db.js'), 'utf8');
-  const schema = /const SCHEMA = `([\s\S]*?)`;/.exec(dbjs)[1];
-  assert.deepEqual(rules(schema), ['DROP']);
-  const marked = schema.replace(
-    /(ALTER TABLE till_entries DROP CONSTRAINT IF EXISTS till_entries_payment_method_check;)/,
-    '$1 -- allowed: unchanged from the original db.js schema',
-  );
+test("the till's schema passes once its two payment-method constraint lines are marked", (t) => {
+  // Before Step 1 the schema lives in db.js; from Step 1 it's migrations/001_till.sql (already marked).
+  const root = path.join(__dirname, '..');
+  const migration = path.join(root, 'migrations', '001_till.sql');
+  if (fs.existsSync(migration)) {
+    assert.deepEqual(rules(fs.readFileSync(migration, 'utf8')), []);
+    return;
+  }
+  const found = /const SCHEMA = `([\s\S]*?)`;/.exec(fs.readFileSync(path.join(root, 'db.js'), 'utf8'));
+  if (!found) return t.skip('no schema found in db.js or migrations/001_till.sql');
+  const schema = found[1];
+  assert.deepEqual(rules(schema), ['DROP', 'ADD CONSTRAINT']);
+  const marked = schema.replace(/(till_entries_payment_method_check(?: CHECK \([^;]*\))?;)/g, '$1 -- allowed: existing till schema');
   assert.deepEqual(rules(marked), []);
+});
+
+test('the allowed comment covers its own line or the statement\'s last line, not the whole statement', () => {
+  assert.deepEqual(rules('ALTER TABLE till_entries\n  ADD COLUMN x INT, -- allowed: add x\n  DROP COLUMN price_pence;'), ['DROP']);
+  assert.deepEqual(rules('ALTER TABLE till_entries\n  ADD COLUMN x INT,\n  DROP COLUMN old_x; -- allowed: old_x was never used'), []);
+  assert.deepEqual(rules(`
+    DO $$
+    BEGIN
+      UPDATE services SET active = false WHERE id = 1; -- allowed: retire one service
+      DELETE FROM services WHERE id = 2;
+    END
+    $$; -- allowed: this does not cover the body
+  `), ['DELETE']);
+});
+
+test('constraints added to existing tables fail; on a table made in the same file they pass', () => {
+  assert.deepEqual(rules("ALTER TABLE till_entries ADD CONSTRAINT x CHECK (booking_id IS NOT NULL);"), ['ADD CONSTRAINT']);
+  assert.deepEqual(rules('ALTER TABLE services ADD UNIQUE (name);'), ['ADD CONSTRAINT']);
+  assert.deepEqual(rules('ALTER TABLE ONLY public.barbers ADD PRIMARY KEY (id);'), ['ADD CONSTRAINT']);
+  assert.deepEqual(rules(`
+    CREATE TABLE bookings (id SERIAL PRIMARY KEY, barber_id INT NOT NULL, during TSTZRANGE NOT NULL);
+    ALTER TABLE bookings ADD CONSTRAINT no_overlap EXCLUDE USING gist (barber_id WITH =, during WITH &&);
+  `), []);
+  // IF NOT EXISTS means the table might already exist, so it isn't treated as new.
+  assert.deepEqual(rules(`
+    CREATE TABLE IF NOT EXISTS bookings (id SERIAL PRIMARY KEY);
+    ALTER TABLE bookings ADD CONSTRAINT c CHECK (id > 0);
+  `), ['ADD CONSTRAINT']);
+});
+
+test('a NOT NULL column with no DEFAULT fails on an existing table', () => {
+  assert.deepEqual(rules('ALTER TABLE services ADD COLUMN duration_mins INT NOT NULL;'), ['ADD COLUMN ... NOT NULL without DEFAULT']);
+  assert.deepEqual(rules('ALTER TABLE services ADD duration_mins INT NOT NULL, ADD buffer_mins INT;'), ['ADD COLUMN ... NOT NULL without DEFAULT']);
+  assert.deepEqual(rules('ALTER TABLE services ADD COLUMN IF NOT EXISTS duration_mins INT NOT NULL DEFAULT 30, ADD COLUMN note TEXT;'), []);
+  assert.deepEqual(rules('ALTER TABLE services ADD COLUMN price_range INT CHECK (price_range IN (1, 2));'), []);
+  assert.deepEqual(rules('CREATE TABLE holds (id INT);\nALTER TABLE holds ADD COLUMN basket_id TEXT NOT NULL;'), []);
+});
+
+test('CREATE OR REPLACE and quoted column type changes fail', () => {
+  assert.deepEqual(rules('CREATE OR REPLACE VIEW day_totals AS SELECT 1;'), ['CREATE OR REPLACE']);
+  assert.deepEqual(rules('ALTER TABLE t ALTER COLUMN "price pence" TYPE BIGINT;'), ['ALTER COLUMN ... TYPE']);
 });
 
 test('checkDir reads every .sql file and a missing folder passes', () => {
@@ -142,7 +188,7 @@ test('the command exits with an error when a migration fails', () => {
     fs.writeFileSync(path.join(dir, '001_ok.sql'), 'CREATE TABLE a (id INT);');
     assert.match(execFileSync(process.execPath, [script, dir], { encoding: 'utf8' }), /passed \(1 file\)/);
     fs.writeFileSync(path.join(dir, '002_bad.sql'), 'DROP TABLE a;');
-    assert.throws(() => execFileSync(process.execPath, [script, dir], { stdio: 'pipe' }), (e) => e.status === 1 && /002_bad\.sql:1\s+DROP/.test(e.stderr));
+    assert.throws(() => execFileSync(process.execPath, [script, dir], { stdio: 'pipe' }), (e) => e.status === 1 && /002_bad\.sql:1\s+DROP/.test(e.stderr) && !/migrations\/002_bad/.test(e.stderr));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

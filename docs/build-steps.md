@@ -10,8 +10,8 @@ For every step:
 
 1. Start from the `bookings` branch, never `main`: `git checkout bookings && git pull`, then `git checkout -b step-NN-short-name`.
 2. Paste the prompt in plan mode (Shift+Tab) first. Read the plan, correct anything wrong, then let it build.
-3. Run `npm test` and click through the change locally (`npm run dev`).
-4. Review the diff line by line, then open a pull request **into `bookings`** and merge it. Render deploys `bookings` to the staging site only; check the change there.
+3. Claude Code runs `npm test` and checks the change locally (`npm run dev`).
+4. Claude Code opens a pull request **into `bookings`** (so GitHub runs the tests), reviews its own changes, fixes what the review finds, and merges it once the tests pass. You don't review the diff. Render deploys `bookings` to the staging site only; check the change there.
 5. Tick the step off and note anything left over at the bottom of the step.
 
 `main` is the live till and stays untouched until the go-live merge. If the till needs a fix before then, fix it on `main` as usual, then run `git checkout bookings && git merge main` so the booking work has it too.
@@ -76,7 +76,7 @@ Read CLAUDE.md. We are setting up a safe way to build the booking system without
 2. Add an APP_ENV environment variable (production or staging). When APP_ENV=staging:
    - every page (till, admin, booking, desk) shows a fixed orange banner "STAGING: test copy, not the live system";
    - lib/notify.js (or, until it exists, a guard at the top of any code that sends messages) never sends real SMS or email. Messages are logged instead, unless the recipient is in STAGING_ALLOWED_RECIPIENTS (comma-separated, for testing on your own phone). The staging database is a copy of live, so it holds real client numbers.
-3. Add scripts/check-migrations.js and run it as part of npm test. It fails if any migration file contains DROP, RENAME, TRUNCATE, ALTER COLUMN ... TYPE, DELETE or UPDATE on existing tables, unless the line ends with a comment "-- allowed: <reason>". (Step 1 will move today's schema into migrations/001_till.sql; its existing DROP CONSTRAINT line will carry that comment.) It must ignore SQL comments and the ON DELETE / ON UPDATE clauses of foreign keys, so ordinary references don't trip it; test both. Migrations for bookings must only add new tables, new nullable or defaulted columns, and indexes, so the live till keeps working whether the booking code is deployed or not.
+3. Add scripts/check-migrations.js and run it as part of npm test. It fails if any migration file contains DROP, RENAME, TRUNCATE, ALTER COLUMN ... TYPE, DELETE or UPDATE on existing tables, unless the line ends with a comment "-- allowed: <reason>". (Step 1 will move today's schema into migrations/001_till.sql; its existing DROP CONSTRAINT and ADD CONSTRAINT lines will carry that comment.) It must ignore SQL comments and the ON DELETE / ON UPDATE clauses of foreign keys, so ordinary references don't trip it; test both. Migrations for bookings must only add new tables, new nullable or defaulted columns, and indexes, so the live till keeps working whether the booking code is deployed or not.
 4. Add a GitHub Action that runs npm test on every pull request to main or bookings.
 5. Add to CLAUDE.md: the branch rules from point 1, the additive-only migration rule from point 3, and "never connect to or run scripts against the live database; use staging or local PGlite".
 6. Add docs/STAGING.md explaining in plain English: what staging is, how to refresh its data from live (Render point-in-time recovery into a new database, then swap DATABASE_URL), how to bring till fixes from main into bookings (git merge main), and the go-live merge steps.
@@ -109,7 +109,7 @@ By the end of the week the database holds everything bookings need, can't double
 Read CLAUDE.md and docs/booking-plan.md first.
 
 1. Add a test setup using node:test (npm test). Tests run against a fresh PGlite database in a temp folder, so they never touch real data.
-2. Replace the single SCHEMA string in db.js with numbered SQL migrations in migrations/ (001_till.sql holding today's schema exactly; it must be safe to run on the live database, which already has these tables, so keep IF NOT EXISTS everywhere and mark the existing DROP CONSTRAINT line "-- allowed: existing till schema"). Track applied files in a schema_migrations table and run any new ones on start, inside a transaction. Existing production data must be untouched.
+2. Replace the single SCHEMA string in db.js with numbered SQL migrations in migrations/ (001_till.sql holding today's schema exactly; it must be safe to run on the live database, which already has these tables, so keep IF NOT EXISTS everywhere and mark the existing DROP CONSTRAINT and ADD CONSTRAINT lines "-- allowed: existing till schema"). Track applied files in a schema_migrations table and run any new ones on start, inside a transaction. Existing production data must be untouched.
 3. In production (NODE_ENV=production) the app must refuse to start if DATABASE_URL is missing, instead of falling back to PGlite. Same for ADMIN_PASSWORD, TILL_PASSWORD and SESSION_SECRET: no default passwords in production.
 4. /api/health should also check the database answers (SELECT 1) and return 503 if not.
 5. Set NODE_ENV=production in render.yaml.

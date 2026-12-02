@@ -3,10 +3,15 @@
 // nullable or defaulted columns, indexes), so the live till keeps working whether
 // or not the booking code is deployed.
 //
-// A statement fails if it contains DROP, RENAME, TRUNCATE, DELETE, UPDATE,
-// ALTER COLUMN ... TYPE or SET NOT NULL, unless one of its lines ends with
+// Fails on: DROP, RENAME, TRUNCATE, DELETE, UPDATE, ALTER COLUMN ... TYPE,
+// SET NOT NULL, CREATE OR REPLACE, and on ALTER TABLE of a table that may already
+// exist: ADD CONSTRAINT / PRIMARY KEY / UNIQUE, or ADD COLUMN ... NOT NULL with no
+// DEFAULT. (A table made by a plain CREATE TABLE earlier in the same file is new,
+// so constraints and NOT NULL columns may be added to it.)
+//
+// To allow one on purpose, end the line it's on, or the statement's last line, with
 //   -- allowed: <reason>
-// SQL comments and quoted text are ignored, and so are the ON DELETE / ON UPDATE
+// SQL comments and quoted strings are ignored, and so are the ON DELETE / ON UPDATE
 // parts of foreign keys, SELECT ... FOR UPDATE and trigger events (BEFORE UPDATE ...).
 //
 // Usage: node scripts/check-migrations.js [migrations-folder]
@@ -14,15 +19,27 @@
 const fs = require('fs');
 const path = require('path');
 
+const NAME = String.raw`(?:"(?:[^"]|"")+"|[\w.]+)`;
+
 const RULES = [
   { name: 'DROP', re: /\bDROP\b/gi },
   { name: 'RENAME', re: /\bRENAME\b/gi },
   { name: 'TRUNCATE', re: /\bTRUNCATE\b/gi },
   { name: 'DELETE', re: /\bDELETE\b/gi },
   { name: 'UPDATE', re: /\bUPDATE\b/gi },
-  { name: 'ALTER COLUMN ... TYPE', re: /\bALTER\s+(?:COLUMN\s+)?(?!TABLE\b|COLUMN\b)[\w"]+\s+(?:SET\s+DATA\s+)?TYPE\b/gi },
+  { name: 'ALTER COLUMN ... TYPE', re: new RegExp(String.raw`\bALTER\s+(?:COLUMN\s+)?(?!TABLE\b|COLUMN\b)${NAME}\s+(?:SET\s+DATA\s+)?TYPE\b`, 'gi') },
   { name: 'SET NOT NULL', re: /\bSET\s+NOT\s+NULL\b/gi },
+  { name: 'CREATE OR REPLACE', re: /\bCREATE\s+OR\s+REPLACE\b/gi },
 ];
+
+// Only checked on ALTER TABLE of a table that may already exist.
+const EXISTING_TABLE_RULES = [
+  { name: 'ADD CONSTRAINT', re: /\bADD\s+(?:CONSTRAINT|PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY|EXCLUDE)\b/gi },
+];
+
+const ALTER_TABLE = new RegExp(String.raw`^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})`, 'i');
+const CREATE_NEW_TABLE = new RegExp(String.raw`^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?!IF\s+NOT\s+EXISTS\b)(${NAME})`, 'i');
+const tableKey = (name) => name.replace(/"/g, '').toLowerCase().replace(/^public\./, '');
 
 // Phrases that contain DELETE/UPDATE but don't change existing rows or tables.
 const HARMLESS = [
@@ -125,27 +142,69 @@ function checkSql(sql) {
   }
 
   const problems = [];
+  const newTables = new Set();
   for (const st of statements) {
     let text = code.slice(st.start, st.end);
     for (const re of HARMLESS) text = text.replace(re, (m) => m.replace(/[^\n]/g, ' '));
-    const firstLine = lineAt(sql, st.start + (text.length - text.trimStart().length));
     const lastLine = lineAt(sql, Math.min(st.end, sql.length - 1));
-    let allowed = false;
-    for (let l = firstLine; l <= lastLine; l++) if (allowedLines.has(l)) allowed = true;
-    if (allowed) continue;
-    for (const rule of RULES) {
+    const summary = text.replace(/\s+/g, ' ').trim().slice(0, 100);
+
+    // A match is allowed by a comment on its own line, or (outside $$ bodies) on
+    // the statement's last line.
+    const report = (rule, index) => {
+      const line = lineAt(sql, st.start + index);
+      if (allowedLines.has(line)) return;
+      if (!inBody[st.start + index] && allowedLines.has(lastLine)) return;
+      problems.push({ line, rule, statement: summary });
+    };
+    const each = (rule, fn) => {
       rule.re.lastIndex = 0;
-      const m = rule.re.exec(text);
-      if (m) {
-        problems.push({
-          line: lineAt(sql, st.start + m.index),
-          rule: rule.name,
-          statement: text.replace(/\s+/g, ' ').trim().slice(0, 100),
-        });
+      for (let m; (m = rule.re.exec(text));) fn(m);
+    };
+    const firstAllowed = (rule) => {
+      // Report each rule once per statement: its first match that isn't allowed.
+      const before = problems.length;
+      each(rule, (m) => { if (problems.length === before) report(rule.name, m.index); });
+    };
+
+    const created = CREATE_NEW_TABLE.exec(text);
+    if (created) newTables.add(tableKey(created[1]));
+
+    for (const rule of RULES) firstAllowed(rule);
+
+    const altered = ALTER_TABLE.exec(text);
+    if (altered && !newTables.has(tableKey(altered[1]))) {
+      for (const rule of EXISTING_TABLE_RULES) firstAllowed(rule);
+      // ADD COLUMN ... NOT NULL without a DEFAULT fails on a table that has rows.
+      for (const clause of splitTopLevel(text, altered.index + altered[0].length)) {
+        if (!/^\s*ADD\b(?!\s+(?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b)/i.test(clause.text)) continue;
+        const nn = /\bNOT\s+NULL\b/i.exec(clause.text);
+        if (nn && !/\b(?:DEFAULT|GENERATED)\b/i.test(clause.text)) {
+          const before = problems.length;
+          report('ADD COLUMN ... NOT NULL without DEFAULT', clause.start + nn.index);
+          if (problems.length > before) break;
+        }
       }
     }
   }
   return problems.sort((a, b) => a.line - b.line);
+}
+
+// Splits text (from `from`) on commas that aren't inside brackets.
+function splitTopLevel(text, from) {
+  const parts = [];
+  let depth = 0;
+  let start = from;
+  for (let k = from; k <= text.length; k++) {
+    const c = text[k];
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (k === text.length || (c === ',' && depth === 0)) {
+      parts.push({ start, text: text.slice(start, k) });
+      start = k + 1;
+    }
+  }
+  return parts;
 }
 
 function checkDir(dir) {
@@ -163,8 +222,11 @@ if (require.main === module) {
   const { files, problems } = checkDir(dir);
   if (problems.length) {
     console.error('Migration check failed. Migrations must only add to the database, so the live till keeps working.\n');
-    for (const p of problems) console.error(`  migrations/${p.file}:${p.line}  ${p.rule}  ${p.statement}`);
-    console.error('\nIf a change to existing data or tables is really needed, end that line with "-- allowed: <reason>".');
+    for (const p of problems) {
+      const where = path.relative(process.cwd(), path.join(dir, p.file)).replace(/\\/g, '/');
+      console.error(`  ${where}:${p.line}  ${p.rule}  ${p.statement}`);
+    }
+    console.error('\nIf a change to existing data or tables is really needed, end that line (or the statement\'s last line) with "-- allowed: <reason>".');
     process.exit(1);
   }
   console.log(files ? `Migration check passed (${files} file${files === 1 ? '' : 's'}).` : 'Migration check passed (no migrations yet).');

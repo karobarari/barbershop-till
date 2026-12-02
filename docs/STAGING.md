@@ -22,7 +22,7 @@ Rules for staging:
 
 1. Each step is built on its own branch, started from `bookings`:
    `git checkout bookings && git pull`, then `git checkout -b step-NN-short-name`.
-2. Its pull request goes **into `bookings`**. GitHub runs `npm test` on it automatically.
+2. Its pull request goes **into `bookings`**. GitHub runs `npm test` on it automatically. Claude Code reviews it, fixes what the review finds and merges it once the tests pass; you don't need to review it.
 3. Once merged, Render deploys `bookings` to staging. Check the change there.
 4. Nothing reaches the shops until the go-live merge (below).
 
@@ -68,7 +68,7 @@ Two quiet weeks after go-live, delete the staging service and database, and from
 
 | Variable | Live | Staging |
 |---|---|---|
-| `APP_ENV` | not set (means `production`) | `staging` |
+| `APP_ENV` | not set (means `production`) | `staging`. If it's missing, staging refuses to start (it spots `STAGING_ALLOWED_RECIPIENTS` or "staging" in the Render service name), so it can't act as the live till by mistake. |
 | `STAGING_ALLOWED_RECIPIENTS` | not set | your own mobile and email, comma-separated, e.g. `07700 900123, you@example.com` |
 | `DATABASE_URL` | live database | staging database |
 | `ADMIN_PASSWORD`, `TILL_PASSWORD`, `SESSION_SECRET` | live values | **different** values |
