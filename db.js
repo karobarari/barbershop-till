@@ -1,66 +1,11 @@
 // Database layer: real Postgres when DATABASE_URL is set (production),
 // otherwise an embedded Postgres (PGlite) stored in ./data for local use.
+// The schema lives in migrations/ (see lib/migrate.js); seed() fills in starting data.
 const path = require('path');
+const { migrate, pgAdapter, pgliteAdapter } = require('./lib/migrate');
 
 let client;
 let isPg = false;
-
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS shops (
-  id SERIAL PRIMARY KEY,
-  name TEXT NOT NULL,
-  sort INT NOT NULL DEFAULT 0,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS barbers (
-  id SERIAL PRIMARY KEY,
-  name TEXT NOT NULL,
-  shop_id INT NOT NULL REFERENCES shops(id),
-  commission_rate NUMERIC(4,3) NOT NULL DEFAULT 0.5,
-  active BOOLEAN NOT NULL DEFAULT TRUE,
-  sort INT NOT NULL DEFAULT 0,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS services (
-  id SERIAL PRIMARY KEY,
-  shop_id INT NOT NULL REFERENCES shops(id),
-  name TEXT NOT NULL,
-  price_pence INT NOT NULL,
-  active BOOLEAN NOT NULL DEFAULT TRUE,
-  sort INT NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS settings (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS till_entries (
-  id SERIAL PRIMARY KEY,
-  shop_id INT NOT NULL REFERENCES shops(id),
-  barber_id INT NOT NULL REFERENCES barbers(id),
-  service_id INT REFERENCES services(id),
-  service_name TEXT NOT NULL,
-  price_pence INT NOT NULL,
-  tip_pence INT NOT NULL DEFAULT 0,
-  wax_qty INT NOT NULL DEFAULT 0,
-  wax_pence INT NOT NULL DEFAULT 0,
-  payment_method TEXT NOT NULL,
-  commission_rate NUMERIC(4,3) NOT NULL DEFAULT 0.5,
-  voided BOOLEAN NOT NULL DEFAULT FALSE,
-  voided_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
--- Allowed payment methods (re-applied on start so older databases pick up new ones).
-ALTER TABLE till_entries DROP CONSTRAINT IF EXISTS till_entries_payment_method_check;
-ALTER TABLE till_entries ADD CONSTRAINT till_entries_payment_method_check CHECK (payment_method IN ('card','cash','fresha'));
-
-CREATE INDEX IF NOT EXISTS till_entries_created_idx ON till_entries (created_at);
-CREATE INDEX IF NOT EXISTS till_entries_shop_idx ON till_entries (shop_id, created_at);
-`;
 
 async function init() {
   if (process.env.DATABASE_URL) {
@@ -70,15 +15,25 @@ async function init() {
       connectionString: process.env.DATABASE_URL,
       ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
     });
-    await client.query(SCHEMA);
+    await migrate(pgAdapter(client));
   } else {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('DATABASE_URL is not set. The live app must use Postgres, not the local PGlite database.');
+    }
     const { PGlite } = await import('@electric-sql/pglite');
     const dir = process.env.PGLITE_DIR || path.join(__dirname, 'data', 'pglite');
     require('fs').mkdirSync(dir, { recursive: true });
     client = new PGlite(dir);
-    await client.exec(SCHEMA);
+    await migrate(pgliteAdapter(client));
   }
   await seed();
+}
+
+async function close() {
+  if (!client) return;
+  const c = client;
+  client = undefined;
+  await (isPg ? c.end() : c.close());
 }
 
 async function query(text, params = []) {
@@ -155,4 +110,4 @@ async function applyPriceList() {
                ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [PRICE_LIST_VERSION]);
 }
 
-module.exports = { init, query, get isPg() { return isPg; } };
+module.exports = { init, query, close, get isPg() { return isPg; } };

@@ -14,7 +14,7 @@ npm start
 # http://localhost:3000/admin  admin  (password: admin123)
 ```
 
-When `DATABASE_URL` isn't set, the app uses an embedded Postgres (PGlite) stored in `./data`, so you don't need to install a database.
+When `DATABASE_URL` isn't set, the app uses an embedded Postgres (PGlite) stored in `./data`, so you don't need to install a database. This is for local use only: the live app refuses to start without `DATABASE_URL`.
 
 ## Deploy on Render (about 10 minutes)
 
@@ -32,13 +32,17 @@ For real use, upgrade both on Render, or point `DATABASE_URL` at Supabase or Neo
 
 ## Environment variables
 
+With `NODE_ENV=production` (set in `render.yaml` and on staging) the app **refuses to start** if `DATABASE_URL`, `ADMIN_PASSWORD`, `TILL_PASSWORD` or `SESSION_SECRET` is missing, or if a password is still the local default (`admin123`, `till123`). The Render log says which one.
+
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Postgres connection string. If it isn't set, the app uses local PGlite. |
+| `NODE_ENV` | `production` on Render (live and staging). Not set locally. |
+| `DATABASE_URL` | Postgres connection string. Required in production; locally, if it isn't set, the app uses PGlite. |
 | `DATABASE_SSL` | Set to `true` for external hosts (Supabase, Neon, Render's external URL). |
-| `ADMIN_PASSWORD` | Owner login |
-| `TILL_PASSWORD` | Device setup password for each shop's till |
-| `SESSION_SECRET` | Any long random string |
+| `ADMIN_PASSWORD` | Owner login. Required in production. |
+| `TILL_PASSWORD` | Device setup password for each shop's till. Required in production. |
+| `SESSION_SECRET` | Any long random string. Required in production. |
+| `PGLITE_DIR` | Local only: where PGlite keeps its data (default `./data/pglite`). |
 | `APP_ENV` | `production` (the default if not set) or `staging`. Staging shows an orange "STAGING" bar on every page and won't text or email anyone outside `STAGING_ALLOWED_RECIPIENTS`. The app won't start with any other value. See [docs/STAGING.md](docs/STAGING.md). |
 | `STAGING_ALLOWED_RECIPIENTS` | Staging only: comma-separated mobiles and emails that staging may message, for testing (e.g. `07700 900123, you@example.com`). Everyone else's messages are only logged. |
 
@@ -48,7 +52,17 @@ For real use, upgrade both on Render, or point `DATABASE_URL` at Supabase or Neo
 npm test
 ```
 
-This checks every database migration only adds to the database (see [docs/STAGING.md](docs/STAGING.md)), then runs the tests in `test/`. GitHub runs it on every pull request into `main` or `bookings`.
+This checks every database migration only adds to the database (see [docs/STAGING.md](docs/STAGING.md)), then runs the tests in `test/`. Tests use a fresh PGlite database in a temporary folder, so they never touch real data. GitHub runs them on every pull request into `main` or `bookings`.
+
+`/api/health` answers 200 when the app and its database are working, and 503 if the database doesn't answer within 3 seconds. Render uses it to decide whether a deploy is healthy.
+
+## Database changes (migrations)
+
+The database layout lives in numbered SQL files in `migrations/` (`001_till.sql`, `002_bookings.sql`, ...). On start, the app runs any it hasn't run before, in number order, and records each one in the `schema_migrations` table. Each file runs in a transaction: if it fails, none of it is applied and the app doesn't start, so Render keeps the previous version running.
+
+- `001_till.sql` is the till's original layout. The live database already had it, so it's written to be safe to run again.
+- Never edit a file that has been applied; add a new numbered file instead. (The app warns in the log if an applied file has changed.)
+- Migrations must only add to the database, so the live till keeps working. `npm test` checks this.
 
 ## How the numbers work
 
@@ -60,6 +74,6 @@ This checks every database migration only adds to the database (see [docs/STAGIN
 
 ## Data model
 
-`shops`, `barbers` (home shop and commission rate), `services` (prices for each shop), `settings` (wax price), and `till_entries` (shop, barber, service, price, tip, wax, payment method, commission rate, voided).
+`shops`, `barbers` (home shop and commission rate), `services` (prices for each shop), `settings` (wax price), `schema_migrations` (which migrations have run), and `till_entries` (shop, barber, service, price, tip, wax, payment method, commission rate, voided).
 
 Each entry stores the shop it was logged at, so barbers covering at the other shop are counted correctly. This is the base for weekly wages and bookings later.

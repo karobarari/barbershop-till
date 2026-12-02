@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
 const db = require('./db');
-const { loadEnv, envScript } = require('./lib/env');
+const { loadEnv, envScript, productionConfigProblems, DEV_DEFAULTS } = require('./lib/env');
 
 let ENV;
 try {
@@ -12,11 +12,19 @@ try {
   process.exit(1);
 }
 
+const configProblems = productionConfigProblems();
+if (configProblems.length) {
+  console.error('Failed to start: NODE_ENV is production but the settings are not safe:');
+  for (const p of configProblems) console.error(`  - ${p}`);
+  console.error('Set these in Render (service → Environment). See README "Environment variables".');
+  process.exit(1);
+}
+
 const PORT = process.env.PORT || 3000;
 const TZ = 'Europe/London';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
-const TILL_PASSWORD = process.env.TILL_PASSWORD || 'till123';
-const SECRET = process.env.SESSION_SECRET || 'local-dev-secret-change-me';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || DEV_DEFAULTS.ADMIN_PASSWORD;
+const TILL_PASSWORD = process.env.TILL_PASSWORD || DEV_DEFAULTS.TILL_PASSWORD;
+const SECRET = process.env.SESSION_SECRET || DEV_DEFAULTS.SESSION_SECRET;
 
 if (!process.env.ADMIN_PASSWORD || !process.env.TILL_PASSWORD) {
   console.warn('WARNING: using default passwords (admin123 / till123). Set ADMIN_PASSWORD and TILL_PASSWORD in production.');
@@ -121,7 +129,23 @@ app.post('/api/admin/login', (req, res) => {
   res.json({ token: tokens.admin() });
 });
 
-app.get('/api/health', (req, res) => res.json({ ok: true }));
+// Render checks this. 503 if the database doesn't answer within 3 seconds.
+const HEALTH_TIMEOUT_MS = 3000;
+app.get('/api/health', async (req, res) => {
+  let timer;
+  try {
+    await Promise.race([
+      db.query('SELECT 1'),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), HEALTH_TIMEOUT_MS); }),
+    ]);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('Health check: database not answering:', e.message);
+    res.status(503).json({ ok: false, error: 'Database not answering' });
+  } finally {
+    clearTimeout(timer);
+  }
+});
 
 // ---------- shared ----------
 app.get('/api/shops', auth('till', 'admin'), wrap(async (req, res) => {
@@ -308,6 +332,11 @@ app.put('/api/admin/settings', auth('admin'), wrap(async (req, res) => {
 
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 
-db.init().then(() => {
-  app.listen(PORT, () => console.log(`Barbershop till running on http://localhost:${PORT} (${db.isPg ? 'Postgres' : 'local PGlite'}, ${ENV.appEnv})`));
-}).catch((e) => { console.error('Failed to start', e); process.exit(1); });
+// `node server.js` starts the app; tests require this file and get the app without starting it.
+if (require.main === module) {
+  db.init().then(() => {
+    app.listen(PORT, () => console.log(`Barbershop till running on http://localhost:${PORT} (${db.isPg ? 'Postgres' : 'local PGlite'}, APP_ENV=${ENV.appEnv})`));
+  }).catch((e) => { console.error('Failed to start:', e.message); process.exit(1); });
+}
+
+module.exports = { app };
