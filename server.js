@@ -429,6 +429,12 @@ app.get('/api/admin/free-times', auth('admin'), wrap(async (req, res) => {
 }));
 
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
+// Customer pages: /book (or /book/hale, /book/bramhall to pick the shop) and each client's link /b/<token>.
+app.get(['/book', '/book/:shop'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'book.html')));
+app.get('/b/:token', (req, res) => {
+  res.set('Referrer-Policy', 'no-referrer'); // the token is in the address; don't pass it on
+  res.sendFile(path.join(__dirname, 'public', 'manage.html'));
+});
 app.use(jsonErrors);
 
 // `node server.js` starts the app; tests require this file and get the app without starting it.
