@@ -1,5 +1,8 @@
 // Shared test helpers. Every database here is a fresh PGlite in a temp folder,
 // so tests never touch real data.
+
+// Tests send notifications themselves (lib/notify.js sendDue), not in the background.
+process.env.NOTIFY_SEND_NOW = 'off';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
