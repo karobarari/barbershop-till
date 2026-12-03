@@ -75,6 +75,11 @@ test('shops, barbers and online services', async () => {
   const barbers = await json(req('GET', '/barbers?shop=1'));
   assert.deepEqual(barbers.map((b) => b.name), ['Joe', 'Ali']);
   assert.deepEqual(await json(req('GET', '/barbers?shop=2')), []);
+  // A till-only "barber" with no working hours isn't offered online.
+  const [{ id: products }] = await db.query(`INSERT INTO barbers (name, shop_id) VALUES ('HAIR PRODUCTS', 1) RETURNING id`);
+  await db.query('INSERT INTO barber_shops (barber_id, shop_id) VALUES ($1, 1)', [products]);
+  assert.deepEqual((await json(req('GET', '/barbers?shop=1'))).map((b) => b.name), ['Joe', 'Ali']);
+  await db.query('UPDATE barbers SET active = FALSE WHERE id = $1', [products]);
   const services = await json(req('GET', '/services?shop=1'));
   assert.ok(services.some((s) => s.id === cut.id && s.duration_mins === 30));
   assert.ok(!services.some((s) => s.id === wax.id), 'Hair Wax is not bookable online');
