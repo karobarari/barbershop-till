@@ -9,7 +9,9 @@ let client;
 let adapter;
 let isPg = false;
 
-async function init() {
+// setup: false only connects (no migrations or seed data), for jobs like the
+// notifications cron that must not change the database's layout.
+async function init({ setup = true } = {}) {
   if (process.env.DATABASE_URL) {
     const { Pool } = require('pg');
     isPg = true;
@@ -31,6 +33,7 @@ async function init() {
     client = await openPglite(dir);
     adapter = pgliteAdapter(client);
   }
+  if (!setup) return;
   await migrate(adapter);
   await seed();
 }

@@ -177,9 +177,9 @@ test('checkout books every item, saves the client and clears the basket', async 
   await json(checkout(c.basket_id, [c], { name: 'Someone Else', mobile: '+44 7700 900123', email: 'other@example.com', marketing_opt_in: false }));
   const clients = await db.query('SELECT name, email, marketing_opt_in FROM clients');
   assert.deepEqual(clients, [{ name: 'Sam Smith', email: 'sam@example.com', marketing_opt_in: true }]);
-  // Anyone else in the basket is booked under the client's name if no name is given.
+  // With no "who's it for", it's the client's own booking (no separate name).
   const [last] = await db.query('SELECT for_name FROM bookings ORDER BY id DESC LIMIT 1');
-  assert.equal(last.for_name, 'Someone Else');
+  assert.equal(last.for_name, null);
 });
 
 test('checkout checks the details and the honeypot', async () => {

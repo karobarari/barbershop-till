@@ -4,7 +4,7 @@ const db = require('../db');
 const { sendDue } = require('../lib/notify');
 
 async function main() {
-  await db.init();
+  await db.init({ setup: false }); // the web service runs migrations, not this job
   let total = { sent: 0, skipped: 0, retrying: 0, failed: 0 };
   // Up to 50 at a time; keep going while there's a full batch.
   for (let round = 0; round < 20; round++) {

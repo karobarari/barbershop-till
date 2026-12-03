@@ -159,7 +159,7 @@ test('messages are built when sent: a reminder for a booking changed by hand is 
   assert.ok((await rows()).every((n) => n.status === 'skipped' && /arrived/.test(n.error)));
 });
 
-test('failures are tried again later, and marked failed after 3 tries', async () => {
+test('failures are retried 3 times after the first try, then marked failed', async () => {
   await clear();
   const b = await book(at('10:00'));
   await setStatus(b.id, 'cancelled', 'desk'); // 2 messages due now
@@ -178,9 +178,12 @@ test('failures are tried again later, and marked failed after 3 tries', async ()
   assert.equal(c.retrying, 2);
   now = new Date(now.getTime() + 10 * 60000);
   c = await send({ providers, now });
+  assert.equal(c.retrying, 2);
+  now = new Date(now.getTime() + 15 * 60000);
+  c = await send({ providers, now });
   assert.equal(c.failed, 2);
   [n] = (await rows()).filter((x) => x.kind === 'cancelled');
-  assert.deepEqual([n.status, n.attempts], ['failed', 3]);
+  assert.deepEqual([n.status, n.attempts], ['failed', 4]); // the first try and 3 retries
   assert.equal(sent.length, 0);
   // A provider that recovers in time sends it.
   await clear();
@@ -260,4 +263,69 @@ test('the Twilio and Resend senders call their APIs with the right details', asy
   const bad = notify.providersFromEnv({ RESEND_API_KEY: 'x', EMAIL_FROM: 'y' }, async () => ({ ok: false, status: 422, text: async () => 'bad from' }));
   await assert.rejects(bad.email('a@b.c', { subject: 's', text: 't' }), /Resend said 422: bad from/);
   assert.deepEqual(notify.providersFromEnv({}), { sms: null, email: null });
+});
+
+// ---------- review fixes ----------
+
+test('a reminder being sent when the booking moves is not tried again if that send fails', async () => {
+  await clear();
+  const b = await book(at('10:00'));
+  const due = new Date(at('10:00') - 23 * 3600000);
+  let moved = false;
+  const providers = {
+    sms: async () => {
+      if (!moved) { moved = true; await moveBooking(b.id, { startsAt: at('15:00') }, 'online'); }
+      throw new Error('timed out');
+    },
+    email: async () => { throw new Error('timed out'); },
+  };
+  await send({ providers, now: due });
+  const old = (await rows()).filter((n) => n.kind === 'reminder' && new Date(n.send_at).getTime() === at('10:00') - 24 * 3600000);
+  assert.ok(old.length && old.every((n) => n.status === 'skipped'), JSON.stringify(old.map((n) => n.status)));
+});
+
+test('a message the provider accepted is never sent again, even if recording it fails once', async () => {
+  await clear();
+  const b = await book(at('10:00'));
+  await setStatus(b.id, 'cancelled', 'desk');
+  const { sent, providers } = fakeProviders();
+  const realQuery = db.query;
+  let broke = false;
+  db.query = async (sql, params) => {
+    if (!broke && /SET status = \$2/.test(sql) && params[1] === 'sent') { broke = true; throw new Error('connection lost'); }
+    return realQuery(sql, params);
+  };
+  try {
+    await send({ providers });
+  } finally {
+    db.query = realQuery;
+  }
+  assert.equal(sent.length, 2);
+  const cancelled = (await rows()).filter((n) => n.kind === 'cancelled');
+  assert.ok(cancelled.every((n) => n.status === 'sent'));
+  assert.deepEqual(await send({ providers }), { sent: 0, skipped: 0, retrying: 0, failed: 0 });
+});
+
+test('changing the reminder hours moves reminders not yet sent', async () => {
+  await clear();
+  await book(at('10:00'));
+  await db.query(`INSERT INTO settings (key, value) VALUES ('reminder_hours', '2')`);
+  await notify.rescheduleReminders(db);
+  const r = (await rows()).filter((n) => n.kind === 'reminder');
+  assert.ok(r.every((n) => new Date(n.send_at).getTime() === at('10:00') - 2 * 3600000));
+});
+
+test('"(for ...)" only when the booking is for someone else', async () => {
+  await clear();
+  await book(at('10:00'), { forName: 'sam smith' });
+  await book(at('11:00'), { forName: 'Junior' });
+  const { sent, providers } = fakeProviders();
+  await send({ providers, now: new Date(at('10:00') - 2 * 3600000) });
+  const texts = sent.filter((m) => m.channel === 'sms').map((m) => m.text);
+  assert.ok(texts.some((x) => /10:00/.test(x) && !/\(for/.test(x)));
+  assert.ok(texts.some((x) => /\(for Junior\)/.test(x)));
+});
+
+test('against a real database, sending needs the site address', async () => {
+  await assert.rejects(send({ env: { DATABASE_URL: 'postgres://x' }, providers: {} }), /PUBLIC_URL/);
 });

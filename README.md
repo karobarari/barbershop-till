@@ -49,6 +49,7 @@ With `NODE_ENV=production` (set in `render.yaml` and on staging) the app **refus
 | `PUBLIC_URL` | The site's address, used in the links in texts and emails (e.g. `https://barbershop-till.onrender.com`). The web service works it out on Render by itself; **the cron job needs it set**, and won't send without it in production. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Texts, from your Twilio account. `TWILIO_FROM` is the sender: a Twilio number or a name of up to 11 letters (e.g. `FadeMasters`). Or set `TWILIO_MESSAGING_SERVICE_SID` instead of `TWILIO_FROM`. Leave all empty to only log texts. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Emails, from your Resend account. `EMAIL_FROM` is like `FadeMasters <bookings@yourdomain.co.uk>` on a domain verified in Resend. Leave empty to only log emails. |
+| `NOTIFY_SEND_NOW` | Optional. `off` leaves all sending to the cron job instead of sending straight after a booking change (the tests set this). |
 
 ## Tests
 
@@ -131,7 +132,7 @@ A client's name, mobile and email are remembered **on their own phone** after th
 `lib/notify.js` sends, by text and (if the client gave one) email:
 
 - **Confirmation**: straight after booking online, one message listing everything booked together.
-- **Reminder**: 24 hours before each booking (`reminder_hours` in Shops & settings). None if it was booked closer than that.
+- **Reminder**: 24 hours before each booking (`reminder_hours` in Shops & settings; changing it moves reminders not yet sent). None if it was booked closer than that.
 - **Moved** and **cancelled**: when a booking is moved or cancelled, from the client's link or by the shop.
 
-Every message has the client's link to change or cancel. No marketing messages are sent. Changes queue messages in the `notifications` table; the web service sends them straight away and the `barbershop-notifications` cron job (every 5 minutes, `node scripts/send-notifications.js`) sends reminders and tries failures again (3 tries, then marked `failed`). Each row keeps the text that was sent and who it went to.
+Every message has the client's link to change or cancel. No marketing messages are sent. Changes queue messages in the `notifications` table; the web service sends them straight away and the `barbershop-notifications` cron job (every 5 minutes, `node scripts/send-notifications.js`) sends reminders and tries failures again (up to 3 retries after the first try, then marked `failed`). Each row keeps the text that was sent and who it went to.

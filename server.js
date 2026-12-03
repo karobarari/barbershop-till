@@ -4,6 +4,7 @@ const path = require('path');
 const db = require('./db');
 const { loadEnv, envScript, productionConfigProblems, DEV_DEFAULTS } = require('./lib/env');
 const rota = require('./lib/rota');
+const notify = require('./lib/notify');
 const { publicRouter, jsonErrors } = require('./lib/public-api');
 const { freeStarts, deskStarts, SETTING_DEFAULTS } = require('./lib/availability');
 
@@ -386,6 +387,7 @@ app.put('/api/admin/settings', auth('admin'), wrap(async (req, res) => {
     await db.query(`INSERT INTO settings (key, value) VALUES ($1, $2)
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [k, String(wholeNumber(req.body[k]))]);
   }
+  if (keys.includes('reminder_hours')) await notify.rescheduleReminders(db);
   res.json({ ok: true });
 }));
 
