@@ -20,7 +20,7 @@ async function api(path, opts = {}) {
   }
   let data = {};
   try { data = await res.json(); } catch (e) { /* not JSON */ }
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Please try again.'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Please try again.'), { status: res.status, code: data.code });
   return data;
 }
 
@@ -113,10 +113,11 @@ document.addEventListener('click', async (ev) => {
     }
   } catch (e) {
     M.busy = false;
-    if (e.status === 409 && M.moving) {
+    // Only "that time has gone" means pick again; anything else (cancelled or
+    // marked arrived by the shop meanwhile) goes back to the list.
+    if (e.code === 'SLOT_TAKEN' && M.moving) {
       toast('Sorry, that time has just gone. Please pick another.', true);
-      await startMove(M.moving.id).catch(() => render());
-      return;
+      try { await startMove(M.moving.id); return; } catch (e2) { M.moving = null; }
     }
     toast(e.message, true);
     // Something changed (e.g. the shop marked it arrived): show the latest.

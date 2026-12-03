@@ -53,6 +53,15 @@ test('moving from the link offers times around the booking itself', async () => 
   const [d] = await res.json();
   const times = d.times.map((t) => t.time);
   assert.ok(times.includes('10:15'), 'its own half hour counts as free when moving it');
+  assert.ok(!times.includes('10:00'), 'its own time is not offered as a new time');
+  const same = await post(`/api/public/manage/${done.manage_token}`, { action: 'move', booking_id: id, starts_at: londonTime(day, 600).toISOString() });
+  assert.match(same.error, /already the time/);
+  // If the service stops being bookable online, the link says to call the shop.
+  await db.query('UPDATE services SET bookable_online = FALSE WHERE id = $1', [cut.id]);
+  const off = await fetch(`${base}/api/public/manage/${done.manage_token}/times?booking=${id}&from=${day}&days=1`);
+  assert.equal(off.status, 400);
+  assert.match((await off.json()).error, /call the shop/);
+  await db.query('UPDATE services SET bookable_online = TRUE WHERE id = $1', [cut.id]);
   // Public availability (no link) still shows it as taken.
   const pub = await (await fetch(`${base}/api/public/availability?shop=1&barber=${joe}&service=${cut.id}&from=${day}&days=1`)).json();
   assert.ok(!pub[0].times.some((t) => t.time === '10:15'));

@@ -10,7 +10,7 @@ const BASKET_KEY = 'fm_basket'; // the basket survives a page refresh
 
 const B = {
   step: 1, shops: [], shop: null, barbers: [], barber: null, services: [], service: null,
-  days: [], date: null, basket: [], basketId: null, done: [], manageToken: null, busy: false,
+  days: [], date: null, basket: [], basketId: null, done: [], manageToken: null, busy: false, remembered: false, shopRequest: 0,
   details: { name: '', mobile: '', email: '', notes: '', mkt: false },
 };
 
@@ -61,7 +61,10 @@ function loadSaved() {
   } catch (e) { /* ignore */ }
   try {
     const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || 'null');
-    if (d) Object.assign(B.details, { name: d.name || '', mobile: d.mobile || '', email: d.email || '' });
+    if (d && d.name && d.mobile) {
+      Object.assign(B.details, { name: d.name, mobile: d.mobile, email: d.email || '' });
+      B.remembered = true;
+    }
   } catch (e) { /* ignore */ }
 }
 
@@ -72,10 +75,13 @@ function go(step) {
 }
 
 // ---------- loading ----------
+// Only the latest shop tap counts, and nothing changes unless both lists load.
 async function loadShop(shopId) {
-  B.shop = shopId;
-  B.barbers = await api(`/barbers?shop=${shopId}`);
-  B.services = await api(`/services?shop=${shopId}`);
+  const mine = ++B.shopRequest;
+  const [barbers, services] = await Promise.all([api(`/barbers?shop=${shopId}`), api(`/services?shop=${shopId}`)]);
+  if (mine !== B.shopRequest) return false;
+  Object.assign(B, { shop: shopId, barbers, services });
+  return true;
 }
 
 async function loadTimes() {
@@ -125,7 +131,7 @@ function viewTimes() {
   const mins = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
   const groups = [['Morning', 0, 720], ['Afternoon', 720, 1020], ['Evening', 1020, 1440]];
   return `${head}
-    <div class="days" style="margin-top:16px" role="list">${B.days.map((d) => `<button type="button" role="listitem" class="day ${d.date === B.date ? 'selected' : ''}" data-act="date" data-k="${d.date}" ${d.times.length ? '' : 'disabled'} aria-label="${esc(longDay(d.date))}${d.times.length ? '' : ', fully booked'}">
+    <div class="days" style="margin-top:16px">${B.days.map((d) => `<button type="button" class="day ${d.date === B.date ? 'selected' : ''}" data-act="date" data-k="${d.date}" ${d.times.length ? '' : 'disabled'} aria-label="${esc(longDay(d.date))}${d.times.length ? '' : ', fully booked'}">
         <div class="dn">${d.date === londonToday() ? 'Today' : fmtDay(d.date, { weekday: 'short' })}</div><div class="dd">${dayDate(d.date).getUTCDate()}</div><div class="dn">${fmtDay(d.date, { month: 'short' })}</div></button>`).join('')}</div>
     <div class="section-title" style="margin-top:10px">${esc(longDay(B.date))}</div>
     ${groups.map(([n, a, z]) => {
@@ -137,7 +143,7 @@ function viewTimes() {
 function viewBasket() {
   if (!B.basket.length) return viewBarbers();
   const d = B.details;
-  const remembered = d.name && d.mobile;
+  const remembered = B.remembered && d.name;
   return `<h2 class="step-title">Your basket</h2><p class="step-sub">${plural(B.basket.length, 'booking')} &middot; ${money(basketTotal())}, pay in the shop</p>
     <div class="list" style="margin-top:16px">${B.basket.map((it, i) => `<div class="panel basket-item">
         <div class="bi-top"><div><b>${esc(shortDay(it.date))}, ${esc(it.time)}</b>
@@ -159,7 +165,7 @@ function viewBasket() {
       <div class="hp" aria-hidden="true"><label>Leave this empty <input id="f-website" tabindex="-1" autocomplete="off"></label></div>
     </form>
     <p class="muted small">We'll text you a confirmation, and a reminder before each booking.</p>
-    <p class="privacy"><b>Your details.</b> We keep your name, mobile and email (if you give it) to manage your bookings and send confirmations and reminders. We don't share them with anyone. We only text you offers if you tick the box. This phone remembers your details for next time; tap "Not you?" to forget them. To see or delete what we hold about you, ask in the shop.</p>`;
+    <p class="privacy"><b>Your details.</b> We keep your name, mobile and email (if you give it) to manage your bookings and send confirmations and reminders. We don't share them with anyone. If you're new, we only text you offers if you tick the box; if you've booked with us before, ask in the shop to change that. This phone remembers your details for next time; tap "Not you?" to forget them. To see or delete what we hold about you, ask in the shop.</p>`;
 }
 
 function viewDone() {
@@ -182,7 +188,7 @@ function viewDone() {
 function renderBar() {
   const bar = $('#book-bar');
   const n = B.basket.length;
-  const s = (B.step === 2 || B.step === 3) && B.service;
+  const s = B.step === 3 && B.service;
   if (B.step === 5 || (!n && !s)) { bar.classList.add('hidden'); return; }
   bar.classList.remove('hidden');
   if (B.step === 4) {
@@ -259,6 +265,7 @@ async function confirmBooking() {
     B.done = r.bookings;
     B.manageToken = r.manage_token;
     try { localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: d.name.trim(), mobile: d.mobile.trim(), email: d.email.trim() })); } catch (e) { /* ignore */ }
+    B.remembered = true;
     B.basket = [];
     B.basketId = null;
     try { sessionStorage.removeItem(BASKET_KEY); } catch (e) { /* ignore */ }
@@ -286,17 +293,22 @@ document.addEventListener('click', async (ev) => {
   const act = el.dataset.act;
   try {
     if (act === 'shop') {
-      await loadShop(Number(el.dataset.id));
-      render();
+      if (await loadShop(Number(el.dataset.id))) render();
     } else if (act === 'barber') {
       B.barber = el.dataset.id === 'any' ? 'any' : Number(el.dataset.id);
+      B.service = null;
       go(2);
     } else if (act === 'service') {
-      B.service = B.services.find((s) => s.id === Number(el.dataset.id));
-      B.date = null;
+      const chosen = B.services.find((s) => s.id === Number(el.dataset.id));
       $('#book-body').innerHTML = '<p class="loading">Finding free times…</p>';
-      B.step = 3;
-      await loadTimes();
+      const before = { service: B.service, date: B.date, days: B.days };
+      Object.assign(B, { service: chosen, date: null });
+      try {
+        await loadTimes();
+      } catch (e) {
+        Object.assign(B, before); // stay on the services step with a connection message
+        throw e;
+      }
       go(3);
     } else if (act === 'date') {
       B.date = el.dataset.k;
@@ -317,8 +329,10 @@ document.addEventListener('click', async (ev) => {
     } else if (act === 'confirm') {
       await confirmBooking();
     } else if (act === 'forget') {
+      readForm();
       try { localStorage.removeItem(DETAILS_KEY); } catch (e) { /* ignore */ }
       Object.assign(B.details, { name: '', mobile: '', email: '' });
+      B.remembered = false;
       render();
     } else if (act === 'again') {
       B.done = [];
