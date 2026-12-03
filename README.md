@@ -46,6 +46,10 @@ With `NODE_ENV=production` (set in `render.yaml` and on staging) the app **refus
 | `APP_ENV` | `production` (the default if not set) or `staging`. Staging shows an orange "STAGING" bar on every page and won't text or email anyone outside `STAGING_ALLOWED_RECIPIENTS`. The app won't start with any other value. See [docs/STAGING.md](docs/STAGING.md). |
 | `STAGING_ALLOWED_RECIPIENTS` | Staging only: comma-separated mobiles and emails that staging may message, for testing (e.g. `07700 900123, you@example.com`). Everyone else's messages are only logged. |
 | `TRUST_PROXY_HOPS` | Optional, default `3`: how many proxies sit in front of the app (on Render: Cloudflare, Render's load balancer and the connection itself). Used to find each client's address for the booking rate limits. If clients all seem to share one address, check `/api/public/whoami` on staging. |
+| `PUBLIC_URL` | The site's address, used in the links in texts and emails (e.g. `https://barbershop-till.onrender.com`). The web service works it out on Render by itself; **the cron job needs it set**, and won't send without it in production. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Texts, from your Twilio account. `TWILIO_FROM` is the sender: a Twilio number or a name of up to 11 letters (e.g. `FadeMasters`). Or set `TWILIO_MESSAGING_SERVICE_SID` instead of `TWILIO_FROM`. Leave all empty to only log texts. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Emails, from your Resend account. `EMAIL_FROM` is like `FadeMasters <bookings@yourdomain.co.uk>` on a domain verified in Resend. Leave empty to only log emails. |
+| `NOTIFY_SEND_NOW` | Optional. `off` leaves all sending to the cron job instead of sending straight after a booking change (the tests set this). |
 
 ## Tests
 
@@ -122,3 +126,13 @@ Each IP address can make 120 reads and 20 changes a minute. The checkout form ha
 - `/b/<link>`: the page each client's text links to, to see their bookings, change a time (same barber and shop) or cancel.
 
 A client's name, mobile and email are remembered **on their own phone** after they book (not looked up by mobile number, which would show anyone's details to whoever typed their number). "Not you?" forgets them.
+
+### Texts and emails
+
+`lib/notify.js` sends, by text and (if the client gave one) email:
+
+- **Confirmation**: straight after booking online, one message listing everything booked together.
+- **Reminder**: 24 hours before each booking (`reminder_hours` in Shops & settings; changing it moves reminders not yet sent). None if it was booked closer than that.
+- **Moved** and **cancelled**: when a booking is moved or cancelled, from the client's link or by the shop.
+
+Every message has the client's link to change or cancel. No marketing messages are sent. Changes queue messages in the `notifications` table; the web service sends them straight away and the `barbershop-notifications` cron job (every 5 minutes, `node scripts/send-notifications.js`) sends reminders and tries failures again (up to 3 retries after the first try, then marked `failed`). Each row keeps the text that was sent and who it went to.

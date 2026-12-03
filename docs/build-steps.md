@@ -197,7 +197,7 @@ Add lib/notify.js with one function per message (confirmation, reminder, moved, 
 Queue messages in the notifications table when bookings change. Add scripts/send-notifications.js that sends anything due and retries failures up to 3 times, and a Render cron job in render.yaml running it every 5 minutes. Reminders go 24 hours before (skip if booked less than 24 hours ahead). One confirmation per checkout listing every booking. Every message includes the manage link. No marketing messages. Tests with a fake provider.
 ```
 
-**Do it yourself in Render:** the cron job in `render.yaml` only reaches Render at the go-live merge, so add one to staging by hand: New → Cron Job, branch `bookings`, command `node scripts/send-notifications.js`, every 5 minutes, with the staging service's `DATABASE_URL`, `APP_ENV=staging`, the SMS and email keys, and `STAGING_ALLOWED_RECIPIENTS` set to your own mobile and email only.
+**Do it yourself in Render:** the cron job in `render.yaml` only reaches Render at the go-live merge, so add one to staging by hand: New → Cron Job, branch `bookings`, command `node scripts/send-notifications.js`, every 5 minutes, with the staging service's `DATABASE_URL`, `APP_ENV=staging`, `NODE_ENV=production`, `PUBLIC_URL` set to the staging address, the SMS and email keys, and `STAGING_ALLOWED_RECIPIENTS` set to your own mobile and email only (details in docs/STAGING.md).
 
 **Done when:** a booking made on your phone on staging sends you a real text and email, and a reminder arrives the day before. Needs the SMS and email accounts set up in the business's name first.
 

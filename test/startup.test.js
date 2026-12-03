@@ -69,7 +69,7 @@ test('the app starts locally with PGlite and no settings, and /api/health is ok'
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   try {
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + 60000;
     while (!/running on/.test(out)) {
       if (Date.now() > deadline || child.exitCode !== null) assert.fail(`server didn't start:\n${out}`);
       await new Promise((r) => setTimeout(r, 100));

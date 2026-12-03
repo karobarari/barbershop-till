@@ -73,3 +73,17 @@ Two quiet weeks after go-live, delete the staging service and database, and from
 | `DATABASE_URL` | live database | staging database |
 | `ADMIN_PASSWORD`, `TILL_PASSWORD`, `SESSION_SECRET` | live values | **different** values |
 | `NODE_ENV` | `production` | `production` |
+| `PUBLIC_URL` | the live address (cron job only) | the staging address (cron job only) |
+| Text and email keys (`TWILIO_*`, `RESEND_API_KEY`, `EMAIL_FROM`) | live keys | the same keys are fine: staging only messages `STAGING_ALLOWED_RECIPIENTS` |
+
+## Notifications cron job on staging
+
+`render.yaml` only reaches Render at the go-live merge, so staging's cron job is made by hand: Render → New → Cron Job, repo `barbershop-till`, branch `bookings`, region Frankfurt, build `npm install`, command `node scripts/send-notifications.js`, schedule `*/5 * * * *`. Name it with "staging" in it (e.g. `barbershop-notifications-staging`). Environment:
+
+- `DATABASE_URL`: the staging database's internal address (the same as the staging web service)
+- `APP_ENV` = `staging`, `NODE_ENV` = `production`
+- `PUBLIC_URL` = `https://barbershop-staging.onrender.com` (for the links in texts)
+- `STAGING_ALLOWED_RECIPIENTS`: your own mobile and email only
+- the text and email keys
+
+Without `APP_ENV=staging` the job refuses to run (its name contains "staging"), and without `PUBLIC_URL` it refuses to send.
