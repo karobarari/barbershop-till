@@ -115,3 +115,10 @@ Used by the booking pages (`lib/public-api.js`, rules in `lib/public-booking.js`
 | `GET manage/:token`, `POST manage/:token` | The client's link: see the bookings, cancel one, or move one to another free time |
 
 Each IP address can make 120 reads and 20 changes a minute. The checkout form has a hidden `website` field that people never see; if it's filled in, the request is refused.
+
+### Booking pages
+
+- `/book`: clients book online (phone first). `/book/hale` and `/book/bramhall` open with that shop chosen; the shop is matched by its name, so keep the names in admin as they are or update links if you rename a shop.
+- `/b/<link>`: the page each client's text links to, to see their bookings, change a time (same barber and shop) or cancel.
+
+A client's name, mobile and email are remembered **on their own phone** after they book (not looked up by mobile number, which would show anyone's details to whoever typed their number). "Not you?" forgets them.

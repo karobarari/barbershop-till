@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Book a cut at FadeMasters Bramhall or Hale.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <title>Book a cut · FadeMasters</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/book.css">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><h1>FadeMasters</h1><span class="sub">Book online</span></div>
+  </header>
+  <main class="book-wrap">
+    <div class="book-head">
+      <button type="button" class="back" id="book-back" data-act="back" aria-label="Back">&#8249;</button>
+      <div class="progress" id="book-progress" aria-hidden="true"></div>
+    </div>
+    <div id="book-body" aria-live="polite"><p class="loading">Loading…</p></div>
+  </main>
+  <div class="book-bar hidden" id="book-bar">
+    <div class="inner"><div class="sum" id="bar-sum"></div><div id="bar-right"></div></div>
+  </div>
+
+  <script src="/env.js"></script>
+  <script src="/common.js"></script>
+  <script src="/book.js"></script>
+</body>
+</html>
