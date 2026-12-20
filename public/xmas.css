@@ -1,0 +1,116 @@
+/* Christmas theme for the till only (admin doesn't load this file).
+   till.js adds body.xmas from 1 December to 6 January. Card, cash and Fresha
+   keep their usual colours so nothing changes at the counter. */
+body.xmas {
+  --bg: #fbf6ee;            /* warm snow white */
+  --accent: #c8102e;        /* holly red */
+  --accent-soft: #fdecee;
+  --accent-line: #f3b5bf;
+  --ink: #14532d;           /* pine green for the main buttons */
+  --xmas-red: #c8102e;
+  --xmas-green: #14532d;
+  --xmas-gold: #d4a017;
+  background:
+    radial-gradient(900px 500px at 0% 0%, rgba(200, 16, 46, .07), transparent 60%),
+    radial-gradient(900px 500px at 100% 100%, rgba(20, 83, 45, .08), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* Pine-green top bar with a candy-cane stripe and fairy lights */
+body.xmas .topbar {
+  background: linear-gradient(135deg, #14532d, #166534 60%, #15803d);
+  border-bottom: 0;
+  color: #fff;
+  padding-bottom: 26px;
+  box-shadow: 0 4px 14px rgba(20, 83, 45, .25);
+}
+body.xmas .topbar::before {
+  content: "";
+  position: absolute; left: 0; right: 0; bottom: 0; height: 6px;
+  background: repeating-linear-gradient(-45deg, #c8102e 0 12px, #ffffff 12px 24px);
+}
+body.xmas .topbar::after {
+  /* a string of bulbs: red, gold, blue, green, pink */
+  content: "";
+  position: absolute; left: 0; right: 0; bottom: 9px; height: 10px;
+  background:
+    radial-gradient(circle, #ff3b4f 0 3.5px, transparent 4.5px) 0 50% / 100px 10px repeat-x,
+    radial-gradient(circle, #ffd23f 0 3.5px, transparent 4.5px) 20px 50% / 100px 10px repeat-x,
+    radial-gradient(circle, #4cc9ff 0 3.5px, transparent 4.5px) 40px 50% / 100px 10px repeat-x,
+    radial-gradient(circle, #7ee081 0 3.5px, transparent 4.5px) 60px 50% / 100px 10px repeat-x,
+    radial-gradient(circle, #ff8fd1 0 3.5px, transparent 4.5px) 80px 50% / 100px 10px repeat-x;
+  animation: xmas-twinkle 1.6s ease-in-out infinite alternate;
+}
+@keyframes xmas-twinkle { from { opacity: .55; filter: saturate(.8); } to { opacity: 1; filter: saturate(1.4) brightness(1.15); } }
+body.xmas .brand h1 { color: #fff; }
+body.xmas .brand .sub { color: rgba(255, 255, 255, .8); }
+body.xmas .brand h1::before { content: "🎄 "; }
+body.xmas .brand::after {
+  content: "🎅 Merry Christmas";
+  align-self: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--xmas-red);
+  border: 1px solid rgba(255, 255, 255, .35);
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+body.xmas .topbar .btn { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .45); color: #fff; }
+body.xmas .topbar .btn:hover { background: rgba(255, 255, 255, .22); }
+body.xmas .topbar .btn.primary { background: var(--xmas-red); border-color: var(--xmas-red); }
+
+/* Main buttons in pine green with a gold glow; headings in red with a gold star */
+body.xmas .btn.primary:hover { background: #166534; box-shadow: 0 0 0 2px var(--xmas-gold); }
+body.xmas .section-title { color: var(--xmas-red); }
+body.xmas .section-title::before { content: "★ "; color: var(--xmas-gold); }
+
+/* Barber and service tiles take turns in red, green and gold, like baubles */
+body.xmas .grid > .tile { border-width: 1px; border-left: 6px solid var(--t, var(--xmas-red)); background: linear-gradient(135deg, var(--t-soft, #fdecee), #fff 70%); }
+body.xmas .grid > .tile:nth-child(3n+1) { --t: #c8102e; --t-soft: #fde4e8; }
+body.xmas .grid > .tile:nth-child(3n+2) { --t: #15803d; --t-soft: #e2f5e8; }
+body.xmas .grid > .tile:nth-child(3n) { --t: #c58b0b; --t-soft: #fdf3d6; }
+body.xmas .grid > .tile.selected { background: var(--t); border-color: var(--t); color: #fff; box-shadow: 0 0 0 3px var(--xmas-gold); }
+body.xmas .grid > .tile.selected .t-sub { color: rgba(255, 255, 255, .85); }
+
+/* Tips, total and tables get a festive tint */
+body.xmas .chip.selected { background: var(--xmas-red); border-color: var(--xmas-red); }
+body.xmas .total-bar { background: linear-gradient(135deg, #e2f5e8, #fff 60%); border-color: #a7dcb6; }
+body.xmas .total-bar .big { color: var(--xmas-green); }
+body.xmas th { background: #e8f3ec; color: #14532d; }
+body.xmas .barber-sheet th { color: #14532d; }
+body.xmas .table-wrap { border-color: #cfe6d6; }
+body.xmas .stat.hero { background: linear-gradient(135deg, #fde4e8, #fff 70%); border-color: #f3b5bf; }
+
+/* Falling snow, behind the tiles and tables so it never gets in the way */
+body.xmas main.wrap, body.xmas .center > * { position: relative; z-index: 1; }
+.xmas-snow { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.xmas-snow i {
+  position: absolute;
+  top: -12px;
+  border-radius: 50%;
+  background: #b9cde3;
+  opacity: .85;
+  animation: xmas-fall linear infinite;
+}
+@keyframes xmas-fall {
+  to { transform: translate3d(var(--drift, 30px), 105vh, 0); }
+}
+
+@media (max-width: 640px) {
+  body.xmas .brand::after { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xmas-snow { display: none; }
+  body.xmas .topbar::after { animation: none; }
+}
+@media print {
+  .xmas-snow, body.xmas .topbar::before, body.xmas .topbar::after { display: none; }
+  body.xmas { background: #fff; }
+  body.xmas .brand h1::before, body.xmas .brand::after, body.xmas .section-title::before { content: none; display: none; }
+  body.xmas .topbar { background: none; box-shadow: none; color: inherit; }
+  body.xmas .brand h1, body.xmas .section-title { color: inherit; }
+  body.xmas th { background: none; color: inherit; }
+}
