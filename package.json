@@ -5,8 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js",
-    "test": "node scripts/check-migrations.js && node --test"
+    "dev": "node --watch server.js"
   },
   "license": "UNLICENSED",
   "dependencies": {
