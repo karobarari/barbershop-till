@@ -60,11 +60,13 @@ const ENTRY_SELECT = `
   JOIN barbers b ON b.id = e.barber_id`;
 
 // Entries from the start of `from` to the end of `to` (London dates, both included), newest first.
-async function entriesBetween(from, to, shopId) {
+// Optionally only one shop and/or one barber.
+async function entriesBetween(from, to, shopId, barberId) {
   const params = [from, to];
   let where = `e.created_at >= ($1::date)::timestamp AT TIME ZONE '${TZ}'
     AND e.created_at < ($2::date + 1)::timestamp AT TIME ZONE '${TZ}'`;
-  if (shopId) { params.push(shopId); where += ` AND e.shop_id = $3`; }
+  if (shopId) { params.push(shopId); where += ` AND e.shop_id = $${params.length}`; }
+  if (barberId) { params.push(barberId); where += ` AND e.barber_id = $${params.length}`; }
   return db.query(`${ENTRY_SELECT} WHERE ${where} ORDER BY e.created_at DESC, e.id DESC`, params);
 }
 
@@ -95,6 +97,7 @@ function rangeFrom(query) {
 }
 
 const shopParam = (q) => (q.shopId && q.shopId !== 'all' ? toInt(q.shopId) : null);
+const barberParam = (q) => (q.barberId && q.barberId !== 'all' ? toInt(q.barberId) : null);
 
 function emptyTotals() {
   return { cuts: 0, takings: 0, tips: 0, wax_qty: 0, wax: 0, total: 0, card: 0, cash: 0, fresha: 0, commission: 0 };
@@ -211,7 +214,7 @@ app.get('/api/admin/day', auth('admin'), wrap(async (req, res) => {
 app.get('/api/admin/day.csv', auth('admin'), wrap(async (req, res) => {
   const day = isDate(req.query.date) ? req.query.date : todayLondon();
   const { from, to } = isDate(req.query.from) && isDate(req.query.to) ? rangeFrom(req.query) : { from: day, to: day };
-  const entries = await entriesBetween(from, to, shopParam(req.query));
+  const entries = await entriesBetween(from, to, shopParam(req.query), barberParam(req.query));
   const p = (n) => (n / 100).toFixed(2);
   const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
   const lines = ['Date,Time,Shop,Barber,Service,Price,Tip,Wax qty,Wax,Total,Payment,Voided'];
@@ -228,7 +231,7 @@ app.get('/api/admin/day.csv', auth('admin'), wrap(async (req, res) => {
 // Totals for any date range: the whole period, each shop, each barber and each trading day.
 app.get('/api/admin/history', auth('admin'), wrap(async (req, res) => {
   const { from, to, today } = rangeFrom(req.query);
-  const entries = await entriesBetween(from, to, shopParam(req.query));
+  const entries = await entriesBetween(from, to, shopParam(req.query), barberParam(req.query));
   const days = new Map();
   for (const e of entries) {
     if (e.voided) continue;
