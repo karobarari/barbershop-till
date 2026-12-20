@@ -142,9 +142,22 @@ function presetRange(preset, today) {
 }
 
 const histToday = () => state.today || new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
-const histQuery = () => new URLSearchParams({ from: $('#hist-from').value, to: $('#hist-to').value, shopId: $('#hist-shop').value || 'all' });
+const histQuery = () => new URLSearchParams({
+  from: $('#hist-from').value, to: $('#hist-to').value, shopId: $('#hist-shop').value || 'all', barberId: $('#hist-barber').value || 'all',
+});
+
+// Every barber, including ones no longer working, so their past takings can still be looked up.
+async function fillHistBarbers() {
+  const barbers = await api('/api/admin/barbers');
+  const keep = $('#hist-barber').value;
+  const opt = (b) => `<option value="${b.id}">${esc(b.name)}${b.active ? '' : ' (left)'}</option>`;
+  $('#hist-barber').innerHTML = `<option value="all">All barbers</option>${barbers.map(opt).join('')}`;
+  if (keep && barbers.some((b) => String(b.id) === keep)) $('#hist-barber').value = keep;
+  state.histBarbers = barbers;
+}
 
 async function loadHistory() {
+  try { await fillHistBarbers(); } catch (e) { /* keep the list already there */ }
   if (!$('#hist-from').value || !$('#hist-to').value) {
     [$('#hist-from').value, $('#hist-to').value] = presetRange('30', histToday());
   }
@@ -159,7 +172,9 @@ async function loadHistory() {
   const shopId = $('#hist-shop').value || 'all';
   const shopName = shopId === 'all' ? 'All shops' : state.shops.find((s) => String(s.id) === shopId)?.name;
   const range = data.from === data.to ? prettyDate(data.from) : `${prettyDate(data.from)} – ${prettyDate(data.to)}`;
-  $('#hist-title').textContent = `${range} · ${shopName}`;
+  const barberId = $('#hist-barber').value || 'all';
+  const barber = barberId === 'all' ? null : (state.histBarbers || []).find((b) => String(b.id) === barberId);
+  $('#hist-title').textContent = [range, shopName, barber && barber.name].filter(Boolean).join(' · ');
 
   const t = data.summary.totals;
   const n = data.days.length;
@@ -191,6 +206,7 @@ async function loadHistory() {
 
 $('#hist-form').addEventListener('submit', (ev) => { ev.preventDefault(); loadHistory(); });
 $('#hist-shop').addEventListener('change', loadHistory);
+$('#hist-barber').addEventListener('change', loadHistory);
 $('#hist-presets').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-preset]');
   if (!b) return;
@@ -203,7 +219,9 @@ $('#hist-csv').addEventListener('click', async () => {
   const res = await fetch('/api/admin/day.csv?' + q, { headers: { Authorization: 'Bearer ' + store('admin_token') } });
   if (!res.ok) return toast('Could not download', true);
   const url = URL.createObjectURL(await res.blob());
-  const a = Object.assign(document.createElement('a'), { href: url, download: `till-${q.get('from')}-to-${q.get('to')}.csv` });
+  const barber = (state.histBarbers || []).find((b) => String(b.id) === q.get('barberId'));
+  const who = barber ? '-' + barber.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : '';
+  const a = Object.assign(document.createElement('a'), { href: url, download: `till-${q.get('from')}-to-${q.get('to')}${who}.csv` });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
