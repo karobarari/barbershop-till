@@ -29,6 +29,7 @@ function fillShopSelects() {
   const opts = state.shops.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
   const keep = (sel, html) => { const v = $(sel).value; $(sel).innerHTML = html; if (v) $(sel).value = v; };
   keep('#day-shop', `<option value="all">All shops</option>${opts}`);
+  keep('#hist-shop', `<option value="all">All shops</option>${opts}`);
   keep('#nb-shop', opts);
   keep('#svc-shop', opts);
 }
@@ -52,6 +53,11 @@ function shiftDate(iso, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+// Rows for the By shop / By barber tables (Day and History tabs).
+const totalsCells = (t) => `<td class="r">${t.cuts}</td><td class="r">${money(t.takings)}</td><td class="r">${money(t.tips)}</td><td class="r">${money(t.wax)}</td><td class="r">${money(t.card)}</td><td class="r">${money(t.cash)}</td><td class="r">${money(t.fresha)}</td><td class="r"><b>${money(t.total)}</b></td>`;
+const shopRow = (s) => `<tr><td>${esc(s.name)}</td>${totalsCells(s)}</tr>`;
+const barberRow = (b) => `<tr><td>${esc(b.name)}</td>${totalsCells(b)}<td class="r">${money(b.commission)}</td></tr>`;
 
 async function loadDay(date) {
   if (date) state.date = date;
@@ -81,11 +87,8 @@ async function loadDay(date) {
     <div class="stat"><div class="label">Wax (${t.wax_qty})</div><div class="value">${money(t.wax)}</div></div>`;
 
   $('#day-shops-wrap').classList.toggle('hidden', shopId !== 'all');
-  const shopRow = (s) => `<tr><td>${esc(s.name)}</td><td class="r">${s.cuts}</td><td class="r">${money(s.takings)}</td><td class="r">${money(s.tips)}</td><td class="r">${money(s.wax)}</td><td class="r">${money(s.card)}</td><td class="r">${money(s.cash)}</td><td class="r">${money(s.fresha)}</td><td class="r"><b>${money(s.total)}</b></td></tr>`;
   $('#day-shops').innerHTML = data.summary.shops.map(shopRow).join('') || '<tr><td colspan="9" class="muted">No cuts logged.</td></tr>';
-
-  $('#day-barbers').innerHTML = data.summary.barbers.map((b) => `<tr><td>${esc(b.name)}</td><td class="r">${b.cuts}</td><td class="r">${money(b.takings)}</td><td class="r">${money(b.tips)}</td><td class="r">${money(b.wax)}</td><td class="r">${money(b.card)}</td><td class="r">${money(b.cash)}</td><td class="r">${money(b.fresha)}</td><td class="r"><b>${money(b.total)}</b></td><td class="r">${money(b.commission)}</td></tr>`).join('')
-    || '<tr><td colspan="10" class="muted">No cuts logged.</td></tr>';
+  $('#day-barbers').innerHTML = data.summary.barbers.map(barberRow).join('') || '<tr><td colspan="10" class="muted">No cuts logged.</td></tr>';
 
   $('#day-log').innerHTML = data.entries.map((e) => `
     <tr class="${e.voided ? 'voided' : ''}">
@@ -126,37 +129,89 @@ setInterval(() => {
 }, 30000);
 
 // ---------- history ----------
-async function loadHistory() {
-  const rows = await api('/api/admin/history?days=' + $('#hist-range').value);
-  const days = new Map();
-  for (const r of rows) {
-    if (!days.has(r.date)) days.set(r.date, { date: r.date, shops: {}, total: 0, cuts: 0, card: 0, cash: 0, fresha: 0, tips: 0, wax: 0 });
-    const d = days.get(r.date);
-    d.shops[r.shop_id] = r;
-    for (const k of ['total', 'cuts', 'card', 'cash', 'fresha', 'tips', 'wax']) d[k] += r[k];
+// From/to dates for the quick buttons under the History dates.
+function presetRange(preset, today) {
+  const [y, m] = today.split('-');
+  if (preset === 'this-month') return [`${y}-${m}-01`, today];
+  if (preset === 'last-month') {
+    const lastPrev = shiftDate(`${y}-${m}-01`, -1);
+    return [lastPrev.slice(0, 8) + '01', lastPrev];
   }
-  const sum = (k) => [...days.values()].reduce((a, d) => a + d[k], 0);
-  const n = days.size;
-  $('#hist-stats').innerHTML = `
-    <div class="stat hero"><div class="label">Total in period</div><div class="value">${money(sum('total'))}</div></div>
-    <div class="stat"><div class="label">Cuts</div><div class="value">${sum('cuts')}</div></div>
-    <div class="stat"><div class="label">Avg per trading day</div><div class="value">${money(n ? sum('total') / n : 0)}</div></div>
-    <div class="stat"><div class="label">Tips</div><div class="value">${money(sum('tips'))}</div></div>
-    <div class="stat"><div class="label">Wax</div><div class="value">${money(sum('wax'))}</div></div>`;
-  $('#hist-head').innerHTML = `<tr><th>Day</th>${state.shops.map((s) => `<th class="r">${esc(s.name)}</th>`).join('')}<th class="r">Cuts</th><th class="r">Card</th><th class="r">Cash</th><th class="r">Total</th></tr>`;
-  $('#hist-body').innerHTML = [...days.values()].map((d) => `
-    <tr class="click" data-date="${d.date}">
-      <td>${prettyDate(d.date)}</td>
-      ${state.shops.map((s) => `<td class="r">${d.shops[s.id] ? money(d.shops[s.id].total) : '–'}</td>`).join('')}
-      <td class="r">${d.cuts}</td><td class="r">${money(d.card)}</td><td class="r">${money(d.cash)}</td><td class="r">${money(d.fresha || 0)}</td><td class="r"><b>${money(d.total)}</b></td>
-    </tr>`).join('') || `<tr><td colspan="${state.shops.length + 6}" class="muted">No days logged in this period.</td></tr>`;
+  if (preset === 'this-year') return [`${y}-01-01`, today];
+  return [shiftDate(today, 1 - Number(preset)), today];
 }
 
-$('#hist-range').addEventListener('change', loadHistory);
+const histToday = () => state.today || new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+const histQuery = () => new URLSearchParams({ from: $('#hist-from').value, to: $('#hist-to').value, shopId: $('#hist-shop').value || 'all' });
+
+async function loadHistory() {
+  if (!$('#hist-from').value || !$('#hist-to').value) {
+    [$('#hist-from').value, $('#hist-to').value] = presetRange('30', histToday());
+  }
+  let data;
+  try { data = await api('/api/admin/history?' + histQuery()); } catch (e) { return toast(e.message, true); }
+  // The server swaps the dates round if they were picked back to front.
+  $('#hist-from').value = data.from;
+  $('#hist-to').value = data.to;
+  $('#hist-from').max = data.today;
+  $('#hist-to').max = data.today;
+
+  const shopId = $('#hist-shop').value || 'all';
+  const shopName = shopId === 'all' ? 'All shops' : state.shops.find((s) => String(s.id) === shopId)?.name;
+  const range = data.from === data.to ? prettyDate(data.from) : `${prettyDate(data.from)} – ${prettyDate(data.to)}`;
+  $('#hist-title').textContent = `${range} · ${shopName}`;
+
+  const t = data.summary.totals;
+  const n = data.days.length;
+  $('#hist-stats').innerHTML = `
+    <div class="stat hero"><div class="label">Total in period</div><div class="value">${money(t.total)}</div></div>
+    <div class="stat"><div class="label">Cuts</div><div class="value">${t.cuts}</div></div>
+    <div class="stat"><div class="label">Haircut takings</div><div class="value">${money(t.takings)}</div></div>
+    <div class="stat"><div class="label">Avg per trading day (${n})</div><div class="value">${money(n ? t.total / n : 0)}</div></div>
+    <div class="stat"><div class="label">Card</div><div class="value">${money(t.card)}</div></div>
+    <div class="stat"><div class="label">Cash</div><div class="value">${money(t.cash)}</div></div>
+    <div class="stat"><div class="label">Fresha</div><div class="value">${money(t.fresha)}</div></div>
+    <div class="stat"><div class="label">Tips</div><div class="value">${money(t.tips)}</div></div>
+    <div class="stat"><div class="label">Wax (${t.wax_qty})</div><div class="value">${money(t.wax)}</div></div>`;
+
+  $('#hist-shops-wrap').classList.toggle('hidden', shopId !== 'all');
+  $('#hist-shops').innerHTML = data.summary.shops.map(shopRow).join('') || '<tr><td colspan="9" class="muted">Nothing logged in this period.</td></tr>';
+  $('#hist-barbers').innerHTML = data.summary.barbers.map(barberRow).join('') || '<tr><td colspan="10" class="muted">Nothing logged in this period.</td></tr>';
+
+  // One column per shop only when showing all shops.
+  const shops = shopId === 'all' ? state.shops : [];
+  $('#hist-head').innerHTML = `<tr><th>Day</th>${shops.map((s) => `<th class="r">${esc(s.name)}</th>`).join('')}<th class="r">Cuts</th><th class="r">Card</th><th class="r">Cash</th><th class="r">Fresha</th><th class="r">Total</th></tr>`;
+  $('#hist-body').innerHTML = data.days.map((d) => `
+    <tr class="click" data-date="${d.date}">
+      <td>${prettyDate(d.date)}</td>
+      ${shops.map((s) => `<td class="r">${d.shops[s.id] ? money(d.shops[s.id].total) : '–'}</td>`).join('')}
+      <td class="r">${d.cuts}</td><td class="r">${money(d.card)}</td><td class="r">${money(d.cash)}</td><td class="r">${money(d.fresha)}</td><td class="r"><b>${money(d.total)}</b></td>
+    </tr>`).join('') || `<tr><td colspan="${shops.length + 6}" class="muted">No days logged in this period.</td></tr>`;
+}
+
+$('#hist-form').addEventListener('submit', (ev) => { ev.preventDefault(); loadHistory(); });
+$('#hist-shop').addEventListener('change', loadHistory);
+$('#hist-presets').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-preset]');
+  if (!b) return;
+  [$('#hist-from').value, $('#hist-to').value] = presetRange(b.dataset.preset, histToday());
+  loadHistory();
+});
+
+$('#hist-csv').addEventListener('click', async () => {
+  const q = histQuery();
+  const res = await fetch('/api/admin/day.csv?' + q, { headers: { Authorization: 'Bearer ' + store('admin_token') } });
+  if (!res.ok) return toast('Could not download', true);
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: `till-${q.get('from')}-to-${q.get('to')}.csv` });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
 $('#hist-body').addEventListener('click', (ev) => {
   const r = ev.target.closest('[data-date]');
   if (!r) return;
-  $('#day-shop').value = 'all';
+  $('#day-shop').value = $('#hist-shop').value || 'all';
   state.date = r.dataset.date;
   openTab('day');
 });

@@ -81,17 +81,44 @@
 
     <!-- History -->
     <section data-panel="history" class="hidden">
-      <div class="row-inline" style="justify-content:space-between">
-        <h2 style="margin:0;font-size:22px">History</h2>
-        <select id="hist-range">
-          <option value="7">Last 7 days</option>
-          <option value="30" selected>Last 30 days</option>
-          <option value="90">Last 90 days</option>
-          <option value="365">Last year</option>
-        </select>
+      <div class="row-inline no-print" style="justify-content:space-between">
+        <form class="row-inline" id="hist-form">
+          <span class="muted">From</span><input type="date" id="hist-from" required>
+          <span class="muted">to</span><input type="date" id="hist-to" required>
+          <button class="btn primary">Show</button>
+        </form>
+        <div class="row-inline">
+          <select id="hist-shop"></select>
+          <button class="btn" id="hist-csv">Download CSV</button>
+          <button class="btn" onclick="window.print()">Print</button>
+        </div>
       </div>
+      <div class="row-inline no-print" id="hist-presets" style="margin-top:10px">
+        <button class="btn small" data-preset="7">Last 7 days</button>
+        <button class="btn small" data-preset="30">Last 30 days</button>
+        <button class="btn small" data-preset="this-month">This month</button>
+        <button class="btn small" data-preset="last-month">Last month</button>
+        <button class="btn small" data-preset="this-year">This year</button>
+      </div>
+      <h2 style="margin:18px 0 0;font-size:22px" id="hist-title"></h2>
       <div class="stats" id="hist-stats" style="margin-top:14px"></div>
-      <p class="muted" style="font-size:13px">Tap a day to open its full log.</p>
+
+      <div id="hist-shops-wrap">
+        <div class="section-title">By shop</div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Shop</th><th class="r">Cuts</th><th class="r">Takings</th><th class="r">Tips</th><th class="r">Wax</th><th class="r">Card</th><th class="r">Cash</th><th class="r">Fresha</th><th class="r">Total</th></tr></thead>
+          <tbody id="hist-shops"></tbody>
+        </table></div>
+      </div>
+
+      <div class="section-title">By barber</div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Barber</th><th class="r">Cuts</th><th class="r">Takings</th><th class="r">Tips</th><th class="r">Wax</th><th class="r">Card</th><th class="r">Cash</th><th class="r">Fresha</th><th class="r">Total</th><th class="r">50% of cuts</th></tr></thead>
+        <tbody id="hist-barbers"></tbody>
+      </table></div>
+
+      <div class="section-title">By day</div>
+      <p class="muted no-print" style="margin:-4px 0 8px;font-size:13px">Tap a day to open its full log.</p>
       <div class="table-wrap"><table>
         <thead id="hist-head"></thead>
         <tbody id="hist-body"></tbody>

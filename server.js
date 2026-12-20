@@ -53,17 +53,48 @@ const ENTRY_SELECT = `
   SELECT e.id, e.shop_id, s.name AS shop_name, e.barber_id, b.name AS barber_name,
          e.service_id, e.service_name, e.price_pence, e.tip_pence, e.wax_qty, e.wax_pence,
          e.payment_method, e.commission_rate::float AS commission_rate, e.voided, e.voided_at, e.created_at,
-         to_char(e.created_at AT TIME ZONE '${TZ}', 'HH24:MI') AS time
+         to_char(e.created_at AT TIME ZONE '${TZ}', 'HH24:MI') AS time,
+         to_char(e.created_at AT TIME ZONE '${TZ}', 'YYYY-MM-DD') AS date
   FROM till_entries e
   JOIN shops s ON s.id = e.shop_id
   JOIN barbers b ON b.id = e.barber_id`;
 
-async function entriesForDay(date, shopId) {
-  const params = [date];
-  let where = `(e.created_at AT TIME ZONE '${TZ}')::date = $1::date`;
-  if (shopId) { params.push(shopId); where += ` AND e.shop_id = $2`; }
+// Entries from the start of `from` to the end of `to` (London dates, both included), newest first.
+async function entriesBetween(from, to, shopId) {
+  const params = [from, to];
+  let where = `e.created_at >= ($1::date)::timestamp AT TIME ZONE '${TZ}'
+    AND e.created_at < ($2::date + 1)::timestamp AT TIME ZONE '${TZ}'`;
+  if (shopId) { params.push(shopId); where += ` AND e.shop_id = $3`; }
   return db.query(`${ENTRY_SELECT} WHERE ${where} ORDER BY e.created_at DESC, e.id DESC`, params);
 }
+
+const entriesForDay = (date, shopId) => entriesBetween(date, date, shopId);
+
+function shiftDate(iso, days) {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+const MAX_RANGE_DAYS = 3 * 366;
+
+// A date range from ?from=&to= (either order), or else the last ?days= days up to today.
+function rangeFrom(query) {
+  const today = todayLondon();
+  let from;
+  let to;
+  if (isDate(query.from) && isDate(query.to)) {
+    [from, to] = query.from <= query.to ? [query.from, query.to] : [query.to, query.from];
+  } else {
+    const days = Math.min(Math.max(toInt(query.days, 30), 1), 366);
+    to = today;
+    from = shiftDate(today, 1 - days);
+  }
+  if (from < shiftDate(to, -MAX_RANGE_DAYS)) throw bad('Pick a range of 3 years or less');
+  return { from, to, today };
+}
+
+const shopParam = (q) => (q.shopId && q.shopId !== 'all' ? toInt(q.shopId) : null);
 
 function emptyTotals() {
   return { cuts: 0, takings: 0, tips: 0, wax_qty: 0, wax: 0, total: 0, card: 0, cash: 0, fresha: 0, commission: 0 };
@@ -176,36 +207,38 @@ app.get('/api/admin/day', auth('admin'), wrap(async (req, res) => {
   res.json({ date, today: todayLondon(), entries, summary: summarise(entries) });
 }));
 
+// CSV of every entry for one day (?date=) or a range (?from=&to=).
 app.get('/api/admin/day.csv', auth('admin'), wrap(async (req, res) => {
-  const date = isDate(req.query.date) ? req.query.date : todayLondon();
-  const shopId = req.query.shopId && req.query.shopId !== 'all' ? toInt(req.query.shopId) : null;
-  const entries = await entriesForDay(date, shopId);
+  const day = isDate(req.query.date) ? req.query.date : todayLondon();
+  const { from, to } = isDate(req.query.from) && isDate(req.query.to) ? rangeFrom(req.query) : { from: day, to: day };
+  const entries = await entriesBetween(from, to, shopParam(req.query));
   const p = (n) => (n / 100).toFixed(2);
   const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
   const lines = ['Date,Time,Shop,Barber,Service,Price,Tip,Wax qty,Wax,Total,Payment,Voided'];
   for (const e of [...entries].reverse()) {
-    lines.push([date, e.time, q(e.shop_name), q(e.barber_name), q(e.service_name), p(e.price_pence), p(e.tip_pence),
+    lines.push([e.date, e.time, q(e.shop_name), q(e.barber_name), q(e.service_name), p(e.price_pence), p(e.tip_pence),
       e.wax_qty, p(e.wax_pence), p(e.price_pence + e.tip_pence + e.wax_pence), e.payment_method, e.voided ? 'yes' : ''].join(','));
   }
   res.setHeader('Content-Type', 'text/csv');
-  res.setHeader('Content-Disposition', `attachment; filename="till-${date}.csv"`);
+  const name = from === to ? `till-${from}.csv` : `till-${from}-to-${to}.csv`;
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
   res.send(lines.join('\n'));
 }));
 
+// Totals for any date range: the whole period, each shop, each barber and each trading day.
 app.get('/api/admin/history', auth('admin'), wrap(async (req, res) => {
-  const days = Math.min(Math.max(toInt(req.query.days, 30), 1), 366);
-  const rows = await db.query(`
-    SELECT to_char((e.created_at AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD') AS date, e.shop_id, s.name AS shop_name,
-           COUNT(*)::int AS cuts,
-           SUM(e.price_pence)::int AS takings, SUM(e.tip_pence)::int AS tips, SUM(e.wax_pence)::int AS wax,
-           SUM(e.price_pence + e.tip_pence + e.wax_pence)::int AS total,
-           SUM(CASE WHEN e.payment_method='card' THEN e.price_pence + e.tip_pence + e.wax_pence ELSE 0 END)::int AS card,
-           SUM(CASE WHEN e.payment_method='cash' THEN e.price_pence + e.tip_pence + e.wax_pence ELSE 0 END)::int AS cash,
-           SUM(CASE WHEN e.payment_method='fresha' THEN e.price_pence + e.tip_pence + e.wax_pence ELSE 0 END)::int AS fresha
-    FROM till_entries e JOIN shops s ON s.id = e.shop_id
-    WHERE NOT e.voided AND e.created_at >= now() - ($1::int * INTERVAL '1 day')
-    GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2`, [days]);
-  res.json(rows);
+  const { from, to, today } = rangeFrom(req.query);
+  const entries = await entriesBetween(from, to, shopParam(req.query));
+  const days = new Map();
+  for (const e of entries) {
+    if (e.voided) continue;
+    if (!days.has(e.date)) days.set(e.date, { date: e.date, ...emptyTotals(), shops: {} });
+    const d = days.get(e.date);
+    add(d, e);
+    if (!d.shops[e.shop_id]) d.shops[e.shop_id] = emptyTotals();
+    add(d.shops[e.shop_id], e);
+  }
+  res.json({ from, to, today, summary: summarise(entries), days: [...days.values()] });
 }));
 
 // Shops
