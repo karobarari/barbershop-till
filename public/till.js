@@ -6,6 +6,27 @@ const state = {
   form: null, today: null, armedVoid: null,
 };
 
+// Christmas theme (public/xmas.css): on from 1 December to 6 January, off the rest of the year.
+(function christmas() {
+  const [m, d] = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' }).slice(5).split('-').map(Number);
+  if (!(m === 12 || (m === 1 && d <= 6))) return;
+  document.body.classList.add('xmas');
+  const snow = document.createElement('div');
+  snow.className = 'xmas-snow';
+  snow.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 28; i++) {
+    const f = document.createElement('i');
+    const size = 4 + Math.random() * 6;
+    Object.assign(f.style, {
+      left: `${Math.random() * 100}%`, width: `${size}px`, height: `${size}px`,
+      animationDuration: `${9 + Math.random() * 10}s`, animationDelay: `${-Math.random() * 19}s`,
+    });
+    f.style.setProperty('--drift', `${Math.round(Math.random() * 80 - 40)}px`);
+    snow.appendChild(f);
+  }
+  document.body.prepend(snow);
+}());
+
 function show(view) {
   for (const v of ['login', 'shop', 'till', 'eod']) $('#view-' + v).classList.toggle('hidden', v !== view);
   window.scrollTo(0, 0);
